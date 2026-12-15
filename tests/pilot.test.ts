@@ -2,24 +2,29 @@ import type { ArmState, RobotState } from "hebbian-rua";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Action } from "../src/motion/actions.js";
 import { Pilot, type PilotClient } from "../src/motion/pilot.js";
-import { armState } from "./arm.js";
+import { armState, finishedRun } from "./arm.js";
 
 const STEP = { millimeters: 25, degrees: 10 };
 const UP: Action = { kind: "move", direction: "up" };
 const CLOSE: Action = { kind: "grip", change: "close" };
 
-type Started = { job: unknown; options: unknown; cancel: () => void };
+type Started = { job: unknown; options: unknown };
+type Submission = { onSubmission: (cancel: () => Promise<void>) => void };
 
 /** A server that finishes each job only when the test says so. */
 function fakeRobot(changes: Partial<ArmState> = {}) {
   const arm = armState(changes);
   const started: Started[] = [];
-  const finish: ((outcome?: string) => void)[] = [];
   let reachable = true;
-  const stop = vi.fn(async () => ({}));
+  let reporting = true;
+  let delivered = Promise.resolve();
+  let finish: (outcome?: string) => void = () => {};
+  const stop = vi.fn(async (): Promise<unknown> => ({ status: "accepted" }));
+  const waitForState = vi.fn(async () => ({}));
+  const cancel = vi.fn(async () => {});
   const client = {
     getState: () => ({ arms: [arm] }) as unknown as RobotState,
-    waitForState: async () => ({}),
+    waitForState,
     arm: () => ({ stop }),
     previewPoses: async ({ poses }: { poses: { id: string }[] }) => ({
       results: poses.map(({ id }) => ({
@@ -46,52 +51,52 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     startJobExecution: async (
       job: unknown,
       _purpose: string,
-      _id: undefined,
-      options: unknown,
+      _cameras: undefined,
+      options: Submission,
     ) => {
-      const cancel = vi.fn(async () => finish.at(-1)?.("stopped"));
-      started.push({ job, options, cancel });
-      return {
-        cancel,
-        wait: () =>
-          new Promise((resolve) => {
-            finish.push((outcome = "completed") =>
-              resolve({
-                phase: { state: "completed" },
-                steps: [
-                  [
-                    {
-                      arm: "left",
-                      record: {
-                        phase: {
-                          kind: "finished",
-                          completion: { outcome, detail: null, gripper: null },
-                          achieved: { position: [0.2, 0, 0.125] },
-                        },
-                      },
-                    },
-                  ],
-                ],
-              }),
-            );
-          }),
-      };
+      let canceled = false;
+      const ended = new Promise((resolve) => {
+        finish = (outcome = "completed") => resolve(finishedRun({ outcome }));
+      });
+      options.onSubmission(async () => {
+        await cancel();
+        canceled = true;
+        finish("stopped");
+      });
+      await delivered;
+      // RUA turns away a job whose cancellation arrived first.
+      if (!canceled) started.push({ job, options });
+      return { wait: () => ended };
     },
   };
   return {
-    pilot: new Pilot(client as unknown as PilotClient),
-    arm,
+    pilot: new Pilot(client as unknown as PilotClient, () => reporting),
     started,
     stop,
-    finish: (outcome?: string) => finish.at(-1)?.(outcome),
+    cancel,
+    waitForState,
+    finish: (outcome?: string) => finish(outcome),
     moveOutOfReach: () => {
       reachable = false;
+    },
+    goQuiet: () => {
+      reporting = false;
+    },
+    /** Holds jobs on their way to the server until the returned call. */
+    delayDelivery: () => {
+      let deliver = () => {};
+      delivered = new Promise((resolve) => {
+        deliver = resolve;
+      });
+      return deliver;
     },
   };
 }
 
 let robot: ReturnType<typeof fakeRobot>;
 const left = () => robot.pilot.getSnapshot().arms.left;
+const latest = () => left()?.reports[0];
+const tick = () => new Promise((resolve) => setTimeout(resolve));
 const running = (count = 1) =>
   vi.waitFor(() => expect(robot.started).toHaveLength(count));
 
@@ -99,7 +104,7 @@ beforeEach(() => {
   robot = fakeRobot();
 });
 
-test("runs the joints the preview checked, for the arm state it was checked on", async () => {
+test("runs the joints the preview checked", async () => {
   const press = robot.pilot.press("left", UP, STEP);
   await running();
   expect(robot.started[0]).toMatchObject({
@@ -118,7 +123,6 @@ test("runs the joints the preview checked, for the arm state it was checked on",
     options: { expectedRevisions: { left: 7 } },
   });
   expect(left()?.busy).not.toBeNull();
-  await vi.waitFor(() => robot.finish());
   robot.finish();
   await press;
   expect(left()?.busy).toBeNull();
@@ -128,22 +132,31 @@ test("a press during a step is dropped, never queued", async () => {
   const press = robot.pilot.press("left", UP, STEP);
   await running();
   await robot.pilot.press("left", UP, STEP);
-  expect(left()?.report?.text).toMatch(/^Ignored/);
-  await new Promise((resolve) => setTimeout(resolve));
+  expect(latest()?.text).toMatch(/^Ignored/);
+  await tick();
   robot.finish();
   await press;
   expect(robot.started).toHaveLength(1);
 });
 
+test("equal steps get different numbers", async () => {
+  for (const count of [1, 2]) {
+    const press = robot.pilot.press("left", UP, STEP);
+    await running(count);
+    robot.finish();
+    await press;
+  }
+  expect(left()?.reports.map(({ number }) => number)).toEqual([2, 1]);
+});
+
 test("stop reaches the arm and cancels the running step", async () => {
   const press = robot.pilot.press("left", UP, STEP);
   await running();
-  await new Promise((resolve) => setTimeout(resolve));
   await robot.pilot.stop(["left"]);
   await press;
   expect(robot.stop).toHaveBeenCalledOnce();
-  expect(robot.started[0]?.cancel).toHaveBeenCalledOnce();
-  expect(left()).toMatchObject({ busy: null, report: { text: "Stopped." } });
+  expect(robot.cancel).toHaveBeenCalledOnce();
+  expect(left()).toMatchObject({ busy: null, reports: [{ text: "Stopped." }] });
 });
 
 test("a stop while the step is still being checked keeps it from starting", async () => {
@@ -151,24 +164,86 @@ test("a stop while the step is still being checked keeps it from starting", asyn
   await robot.pilot.stop(["left"]);
   await press;
   expect(robot.started).toHaveLength(0);
-  expect(left()?.report?.text).toBe("Stopped.");
+  expect(left()?.reports.map(({ text }) => text)).toEqual(["Stopped."]);
+});
+
+test("a stop while the step is on its way keeps it from starting", async () => {
+  const deliver = robot.delayDelivery();
+  const press = robot.pilot.press("left", UP, STEP);
+  await tick();
+  await robot.pilot.stop(["left"]);
+  deliver();
+  await press;
+  await tick();
+  expect(robot.cancel).toHaveBeenCalledOnce();
+  expect(robot.started).toHaveLength(0);
+  expect(latest()?.text).toBe("Stopped.");
+});
+
+test("says stopped only once the arm reads as still", async () => {
+  robot.waitForState.mockRejectedValueOnce(new Error("Timed out."));
+  await robot.pilot.stop(["left"]);
+  expect(latest()).toMatchObject({
+    tone: "problem",
+    text: expect.stringMatching(/has not shown that it is still/),
+  });
+});
+
+test("a refused stop is never reported as stopped", async () => {
+  robot.stop.mockResolvedValueOnce({ status: "refused", detail: "No link." });
+  await robot.pilot.stop(["left"]);
+  expect(left()?.reports).toMatchObject([
+    { tone: "problem", text: "Stop refused. Use the power cutoff. No link." },
+  ]);
+});
+
+test("a stop without an answer says to cut the power", async () => {
+  vi.useFakeTimers();
+  try {
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((milliseconds) => {
+        const controller = new AbortController();
+        setTimeout(
+          () => controller.abort(new Error("No answer.")),
+          milliseconds,
+        );
+        return controller.signal;
+      });
+    robot.stop.mockReturnValueOnce(new Promise(() => {}));
+    const stopping = robot.pilot.stop(["left"]);
+    expect(left()?.busy?.text).toBe("Stopping");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await stopping;
+    expect(latest()?.text).toMatch(/power cutoff/);
+    timeout.mockRestore();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an arm that stopped reporting does not move", async () => {
+  robot.goQuiet();
+  await robot.pilot.press("left", UP, STEP);
+  expect(robot.started).toHaveLength(0);
+  expect(latest()?.text).toMatch(/stopped reporting/);
 });
 
 test("the arm takes steps again after a stop", async () => {
   await robot.pilot.stop(["left"]);
   const press = robot.pilot.press("left", UP, STEP);
   await running();
-  await new Promise((resolve) => setTimeout(resolve));
+  await tick();
   robot.finish();
   await press;
-  expect(left()?.report?.tone).toBe("done");
+  expect(latest()?.tone).toBe("done");
 });
 
 test("a step out of reach moves nothing and says why", async () => {
   robot.moveOutOfReach();
   await robot.pilot.press("left", UP, STEP);
   expect(robot.started).toHaveLength(0);
-  expect(left()?.report).toMatchObject({
+  expect(latest()).toMatchObject({
     tone: "problem",
     text: expect.stringMatching(/out of reach.*Too far/),
   });
@@ -178,17 +253,17 @@ test("an arm with its motors off does not move", async () => {
   robot = fakeRobot({ mode: "disabled" });
   await robot.pilot.press("left", UP, STEP);
   expect(robot.started).toHaveLength(0);
-  expect(left()?.report?.text).toMatch(/Turn the motors on/);
+  expect(latest()?.text).toMatch(/Turn the motors on/);
 });
 
 test("jaws that stop early are reported as maybe holding something", async () => {
   const press = robot.pilot.press("left", CLOSE, STEP);
   await running();
-  await new Promise((resolve) => setTimeout(resolve));
+  await tick();
   // The server calls this completed although the jaws are still half open.
   robot.finish();
   await press;
-  expect(left()?.report?.text).toBe(
+  expect(latest()?.text).toBe(
     "Jaws stopped at 50% open. They may be holding something.",
   );
 });
@@ -196,7 +271,7 @@ test("jaws that stop early are reported as maybe holding something", async () =>
 test("a stop that does not get through says to cut the power", async () => {
   robot.stop.mockRejectedValueOnce(new Error("Network down."));
   await robot.pilot.stop(["left"]);
-  expect(left()?.report).toMatchObject({
+  expect(latest()).toMatchObject({
     tone: "problem",
     text: expect.stringMatching(/power cutoff/),
   });

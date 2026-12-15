@@ -17,7 +17,7 @@ import { SERVER_URL } from "../robot/server-url.js";
 import { CopyButton } from "../ui/copy-button.js";
 import { Segments } from "../ui/segments.js";
 import { useCameras } from "./camera-provider.js";
-import { readRoomGrant } from "./feed.js";
+import { readRoomGrant, readViewerLink } from "./feed.js";
 
 const WAYS = [
   { value: "invite", label: "Phone or laptop" },
@@ -149,18 +149,22 @@ function InviteForm() {
 
 function RoomForm() {
   const { addedRoom, addRoom, removeRoom } = useCameras();
+  const [address, setAddress] = useState("");
+  const [token, setToken] = useState("");
   const [mistake, setMistake] = useState<string | null>(null);
+
+  // A viewer link carries its token, which an agent watching the screen would
+  // see. Move it to the hidden field as soon as the link is pasted.
+  function readAddress(text: string): void {
+    const link = readViewerLink(text);
+    setAddress(link?.server_url ?? text);
+    if (link) setToken(link.token);
+  }
 
   function join(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
     try {
-      addRoom(
-        readRoomGrant(
-          String(fields.get("address")),
-          String(fields.get("token")),
-        ),
-      );
+      addRoom(readRoomGrant(address, token));
       setMistake(null);
     } catch (error: unknown) {
       setMistake(error instanceof Error ? error.message : String(error));
@@ -185,8 +189,9 @@ function RoomForm() {
         </FieldLabel>
         <Input
           id="room-address"
-          name="address"
           type="url"
+          value={address}
+          onChange={(event) => readAddress(event.currentTarget.value)}
           placeholder="wss://your-project.livekit.cloud"
           autoComplete="off"
           required
@@ -197,9 +202,10 @@ function RoomForm() {
         {/* Hidden, because an agent may be watching the screen. */}
         <Input
           id="room-token"
-          name="token"
           type="password"
-          placeholder="Not needed with a viewer link"
+          value={token}
+          onChange={(event) => setToken(event.currentTarget.value)}
+          placeholder="Filled in by a viewer link"
           autoComplete="off"
         />
       </Field>

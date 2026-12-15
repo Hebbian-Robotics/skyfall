@@ -26,7 +26,11 @@ the RUA viewer so they stay alike.
 
 - Keep every control in one place. Nothing should shift when a message appears.
 - Say results in words on the page. Colour alone, tooltips and hover are easy to miss.
+- Number every result. Two equal sentences look like nothing happened.
 - Keep the page free of any one agent's name or habits.
 - Check that it fits 1280 × 720 without scrolling.
+
+`pnpm dev` runs without the key that `pnpm start` asks for, so any program on your
+computer can send commands through it. Use `pnpm start` with a real arm.
 
 Start comments that explain a safety decision with `ROBOT-SAFETY:`.

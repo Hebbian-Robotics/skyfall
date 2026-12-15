@@ -18,12 +18,20 @@ import {
   useState,
 } from "react";
 import { SERVER_URL } from "../robot/server-url.js";
-import { arrangeFeeds, type Feed, type RoomGrant } from "./feed.js";
+import {
+  addPlaces,
+  arrangeFeeds,
+  type Feed,
+  fillPlaces,
+  type RoomGrant,
+} from "./feed.js";
 
 const RETRY_MILLISECONDS = 2_000;
 const LIST_MILLISECONDS = 5_000;
 /** How often to ask whether a server without LiveKit has gained it. */
 const RECHECK_MILLISECONDS = 15_000;
+/** The group of cameras from a room added on this page. */
+const ADDED = "added";
 const ROOM_OPTIONS = { adaptiveStream: true };
 /** RUA publishes webcams, and other publishers may not label their source. */
 const SOURCES = [Track.Source.Camera, Track.Source.Unknown];
@@ -34,6 +42,7 @@ type AddedRoom =
   | { status: "failed"; reason: string };
 
 interface Cameras {
+  /** In a fixed order. A camera that stops sending keeps its place. */
   feeds: readonly Feed[];
   /** False when the RUA server runs without LiveKit. Null until it answers. */
   serverHasLiveKit: boolean | null;
@@ -65,6 +74,7 @@ async function robotRooms() {
 
 export function CameraProvider({ children }: { children: ReactNode }) {
   const [groups, setGroups] = useState<Record<string, readonly Feed[]>>({});
+  const [places, setPlaces] = useState<readonly string[]>([]);
   const [addedRoom, setAddedRoom] = useState<AddedRoom>({ status: "none" });
   const access = useQuery({
     queryKey: ["robot rooms"],
@@ -94,7 +104,11 @@ export function CameraProvider({ children }: { children: ReactNode }) {
     (grant: RoomGrant) => setAddedRoom({ status: "joining", grant }),
     [],
   );
-  const removeRoom = useCallback(() => setAddedRoom({ status: "none" }), []);
+  const removeRoom = useCallback(() => {
+    setAddedRoom({ status: "none" });
+    setGroups((previous) => ({ ...previous, [ADDED]: [] }));
+    setPlaces([]);
+  }, []);
 
   // A dropped room needs a new token, so ask for access again.
   const refetchAccess = access.refetch;
@@ -108,20 +122,27 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   const shared = access.data?.shared_cameras ?? [];
   const sharedNames = new Set(shared.map(({ name }) => name));
 
-  const cameras = useMemo(() => {
+  const sending = useMemo(() => {
     // Some cameras never reach the room, such as a simulator's. Video comes
     // first, so a snapshot feed gives way once its camera is in the room.
     const snapshots: Feed[] = (listing.data ?? [])
       .filter(({ available }) => available)
       .map(({ name }) => ({ kind: "snapshots", name }));
-    return {
-      feeds: arrangeFeeds([...Object.values(groups), snapshots]),
+    return arrangeFeeds([...Object.values(groups), snapshots]);
+  }, [groups, listing.data]);
+  const placed = addPlaces(places, sending);
+  if (placed !== places) setPlaces(placed);
+
+  const cameras = useMemo(
+    () => ({
+      feeds: fillPlaces(placed, sending),
       serverHasLiveKit: access.data === undefined ? null : access.data !== null,
       addedRoom,
       addRoom,
       removeRoom,
-    };
-  }, [groups, access.data, listing.data, addedRoom, addRoom, removeRoom]);
+    }),
+    [placed, sending, access.data, addedRoom, addRoom, removeRoom],
+  );
 
   return (
     <CamerasContext value={cameras}>
@@ -149,7 +170,7 @@ export function CameraProvider({ children }: { children: ReactNode }) {
       {(addedRoom.status === "joining" || addedRoom.status === "joined") && (
         <WatchedRoom
           key={addedRoom.grant.token}
-          group="added"
+          group={ADDED}
           grant={addedRoom.grant}
           onFeeds={publish}
           onJoined={() =>

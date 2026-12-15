@@ -8,30 +8,20 @@ import { Switch } from "@/components/ui/switch";
 import { AddCamera } from "../cameras/add-camera.js";
 import { useCameras } from "../cameras/camera-provider.js";
 import { CameraView } from "../cameras/camera-view.js";
-import { cameraTitle, type Feed } from "../cameras/feed.js";
+import { cameraTitle, type Feed, firstChoice } from "../cameras/feed.js";
 import { DEFAULT_STEP, type Mode, STEP_SIZES } from "../motion/actions.js";
-import { directionKeys, gripKeys, keycap, type Side } from "../motion/keys.js";
-import { isOff } from "../motion/pilot.js";
-import { chooseArms } from "../robot/arms.js";
+import type { Side } from "../motion/keys.js";
+import { chooseArms, hasTorque } from "../robot/arms.js";
 import { pilot, usePilot, useRobot } from "../robot/connection.js";
 import { ArmPanel } from "./arm-panel.js";
-import { agentBrief } from "./brief.js";
-import { CopyButton } from "./copy-button.js";
+import { keepsDefault, readKey } from "./keyboard.js";
 import { RobotView } from "./robot-view.js";
 import { Segments } from "./segments.js";
 
 const SIDES: readonly Side[] = ["left", "right"];
 
-/** Whether a key belongs to a form or dialog and not to the arms. */
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    target.closest("input, textarea, select, [role=dialog]") !== null
-  );
-}
-
 export function App() {
-  const robot = useRobot();
+  const { state: robot, connected, quiet } = useRobot();
   const { feeds } = useCameras();
   const { arms: activity, power } = usePilot();
   const [chosen, setChosen] = useState<Partial<Record<Side, string>>>({});
@@ -58,42 +48,24 @@ export function App() {
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.key === "Shift") setShift(true);
-    // ROBOT-SAFETY: Escape stops whatever has focus, and still closes a dialog.
-    if (event.key === "Escape") {
-      if (!event.repeat) stop();
-      return;
-    }
-    // ROBOT-SAFETY: Keys meant for a form must never move an arm.
-    if (isTyping(event.target)) return;
-    // Preventing the default keeps Space from pressing the last clicked button.
-    if (event.key === " ") {
-      event.preventDefault();
-      if (!event.repeat) stop();
-      return;
-    }
-    // ROBOT-SAFETY: A held key is still one press.
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = keycap(event);
-    const feed = feeds[Number(key) - 1];
-    if (feed) return setCamera(feed.name);
-    if (key === "-" || key === "_")
-      return setStepIndex((index) => Math.max(0, index - 1));
-    if (key === "=" || key === "+")
-      return setStepIndex((index) =>
-        Math.min(STEP_SIZES.length - 1, index + 1),
-      );
-    for (const { side, arm } of shown) {
-      const mode = event.shiftKey ? "turn" : modes[side];
-      const binding = [
-        ...directionKeys(side, mode, arm),
-        ...gripKeys(side),
-      ].find((candidate) => candidate?.key === key);
-      if (binding) void pilot.press(arm.arm, binding.action, step);
+    if (!keepsDefault(event)) event.preventDefault();
+    const request = readKey(event, { arms: shown });
+    switch (request?.kind) {
+      case "stop":
+        return stop();
+      case "press":
+        return void pilot.press(request.arm, request.action, step);
+      case "camera":
+        return setCamera((name) => feeds[request.index]?.name ?? name);
+      case "step size":
+        return setStepIndex((index) =>
+          Math.min(STEP_SIZES.length - 1, Math.max(0, index + request.change)),
+        );
     }
   });
   const onKeyUp = useEffectEvent((event: KeyboardEvent) => {
     if (event.key === "Shift") setShift(false);
-    if (event.key === " " && !isTyping(event.target)) event.preventDefault();
+    if (!keepsDefault(event)) event.preventDefault();
   });
   useEffect(() => {
     const down = (event: KeyboardEvent) => onKeyDown(event);
@@ -109,19 +81,21 @@ export function App() {
     };
   }, []);
 
-  const anyOn = shown.some(({ arm }) => !isOff(arm));
-  const allOn = shown.length > 0 && shown.every(({ arm }) => !isOff(arm));
+  const allOn = shown.length > 0 && shown.every(({ arm }) => hasTorque(arm));
   const moving = names.some((name) => activity[name]?.busy);
-  const powerText =
-    power === "turning on"
+  const powerText = !connected
+    ? "No contact"
+    : power === "turning on"
       ? "Turning on"
       : power === "turning off"
         ? "Returning to rest"
         : allOn
           ? "Motors on"
-          : anyOn
-            ? "Some motors off"
-            : "Motors off";
+          : shown.some(({ arm }) => arm.mode === "disconnected")
+            ? "Motors unknown"
+            : shown.some(({ arm }) => hasTorque(arm))
+              ? "Some motors off"
+              : "Motors off";
 
   const twoArms = shown.length > 1;
   const robotView = robot && shown.length > 0 && (
@@ -140,16 +114,11 @@ export function App() {
           Skyfall
         </h1>
         <AddCamera />
-        <CopyButton
-          text={agentBrief(arms)}
-          label="Copy agent brief"
-          disabled={!robot}
-        />
         <div className="ml-2 flex h-8 items-center gap-2.5 rounded-lg border bg-card px-3">
           <Switch
             id="motors"
             checked={allOn}
-            disabled={!robot || power !== null || moving}
+            disabled={!connected || power !== null || moving}
             onCheckedChange={() =>
               void (allOn ? pilot.turnOff(names) : pilot.turnOn(names))
             }
@@ -171,13 +140,13 @@ export function App() {
           feeds={feeds}
           selected={camera}
           onSelect={setCamera}
-          connected={robot !== null}
+          hasRobot={robot !== null}
         >
           {twoArms && robotView}
         </Cameras>
         <div className="flex min-h-0 min-w-0 flex-col gap-3">
           {!twoArms && robotView && (
-            <div className="min-h-32 flex-1 max-lg:h-72 max-lg:flex-none">
+            <div className="min-h-26 flex-1 max-lg:h-72 max-lg:flex-none">
               {robotView}
             </div>
           )}
@@ -213,6 +182,9 @@ export function App() {
                       setModes((previous) => ({ ...previous, [side]: next }))
                     }
                     activity={activity[arm.arm]}
+                    quiet={
+                      !connected || (hasTorque(arm) && quiet.includes(arm.arm))
+                    }
                     onPress={(action) =>
                       void pilot.press(arm.arm, action, step)
                     }
@@ -231,7 +203,7 @@ export function App() {
           {/* ROBOT-SAFETY: Stop stays on screen however small the window is. */}
           <Button
             variant="stop"
-            disabled={!robot}
+            disabled={allArms.length === 0}
             onClick={stop}
             className="sticky bottom-3 z-10 h-12 shrink-0 max-lg:fixed max-lg:inset-x-3 gap-3 rounded-xl text-base font-semibold"
           >
@@ -248,21 +220,22 @@ function Cameras({
   feeds,
   selected,
   onSelect,
-  connected,
+  hasRobot,
   children,
 }: {
   feeds: readonly Feed[];
   selected: string | null;
   onSelect: (name: string) => void;
-  connected: boolean;
+  hasRobot: boolean;
   /** The robot view when it shares the row below with the other cameras. */
   children: ReactNode;
 }) {
-  const main = feeds.find(({ name }) => name === selected) ?? feeds[0];
+  const main =
+    feeds.find(({ name }) => name === selected) ?? firstChoice(feeds);
   return (
     <section aria-label="Cameras" className="flex min-h-0 flex-col gap-3">
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-picture max-lg:h-[60vw] max-lg:flex-none">
-        {!connected ? (
+        {!hasRobot ? (
           <Empty title="No robot yet">
             Start the RUA server, or point HEBBIAN_RUA_SERVER_URL at one and
             restart Skyfall. This page connects by itself.
@@ -284,7 +257,7 @@ function Cameras({
           </Empty>
         )}
       </div>
-      {connected && (children || feeds.length > 1) && (
+      {hasRobot && (children || feeds.length > 1) && (
         <div
           className={cn(
             "flex min-w-0 gap-3",
@@ -293,13 +266,16 @@ function Cameras({
         >
           {children && <div className="min-w-0 flex-1">{children}</div>}
           {feeds.length > 1 && (
-            // WHY: Every camera keeps its place and number. Swapping them around
-            // would make an agent look for them again after each switch.
+            // WHY: Every camera keeps its place and number, also while it sends
+            // nothing. Otherwise a key would suddenly show another camera.
             <div
               className={cn(
-                "grid grid-flow-col gap-3 overflow-x-auto p-0.5",
+                "grid gap-3 overflow-x-auto p-0.5",
                 children && "grid-rows-2",
               )}
+              style={{
+                gridTemplateColumns: `repeat(${Math.ceil(feeds.length / (children ? 2 : 1))}, auto)`,
+              }}
             >
               {feeds.map((feed, index) => (
                 <button

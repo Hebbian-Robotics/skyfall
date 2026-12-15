@@ -25,7 +25,11 @@ pnpm build
 pnpm start
 ```
 
-Open <http://127.0.0.1:8795>. Copy `.env.example` to `.env` if your RUA server is
+Open the link it prints. The link holds a key that changes every time Skyfall
+starts, so finding the port is not enough to send commands through it. RUA's own
+port is separate, and open to local programs unless the server asks for a token.
+
+Copy `.env.example` to `.env` if your RUA server is
 not on `http://127.0.0.1:8792`, or if it needs a token.
 
 No robot at hand? Run RUA's
@@ -34,10 +38,13 @@ No robot at hand? Run RUA's
 ## Hand it to an agent
 
 1. Clear the space around the arm and keep the power cutoff within reach.
-2. Switch the motors on.
-3. Select **Copy agent brief** and paste it into the agent's chat. It lists the
-   keys for your robot and how to read the page.
-4. Add your goal, such as "put the orange block in the tray".
+2. Open the link in the browser the agent uses.
+3. Give the agent its goal, such as "put the orange block in the tray". The page
+   shows the keys.
+
+The agent can switch the motors on and off itself. Switching them off takes each
+arm back to where it was switched on first. If that fails, the page offers **Turn
+off here, arm drops**.
 
 | Keys                    | One arm, or the left one | Right arm       |
 | ----------------------- | ------------------------ | --------------- |
@@ -56,7 +63,8 @@ gripper, because a wrist camera can show them turned around.
 Cameras on the RUA server show up by themselves. With
 [LiveKit set up](https://github.com/Hebbian-Robotics/rua/blob/main/docs/cameras.md)
 they are live video. A camera that is not in the LiveKit room falls back to
-snapshots and is labelled that way.
+snapshots and is labelled that way. Each camera keeps its number, even after it
+stops sending.
 
 **Add camera** brings in more:
 
@@ -69,12 +77,16 @@ snapshots and is labelled that way.
 
 - One press is one step of at most 100 mm or 45°. Holding a key does nothing more.
 - RUA checks each step first. One that is out of reach does not start.
-- Presses during a step are dropped, not saved up, so the arm never acts on an old
-  picture.
-- Stop cancels the step in progress and is always on screen.
+- Presses during a step are dropped, not saved up, so none of them runs later on
+  a picture that has changed.
+- Stop cancels the step in progress, or one still on its way to RUA. It is always
+  on screen and keeps working when the robot's live state is lost. The page says
+  "Stopped" only once the arm reads as still.
+- An arm that stops reporting its position takes no new steps.
+- A step that was cut short or ended more than 15 mm off is shown as a problem.
 - Keys typed into a form never move an arm.
-- The page only opens on this computer, and other websites cannot send commands
-  through it.
+- The page only opens on this computer and needs the printed link. Other websites
+  cannot send commands through it.
 
 None of this replaces a person at the power cutoff. RUA does not know about the
 table, other objects or people unless you configure them.
@@ -82,7 +94,7 @@ table, other objects or people unless you configure them.
 ## Change it
 
 ```sh
-pnpm dev     # the page on http://localhost:5173, reloading as you edit
+pnpm dev     # the page on http://localhost:5173, reloading as you edit, no key
 pnpm check   # lint, types, unused code and tests
 ```
 

@@ -1,4 +1,6 @@
+import { timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import { proxy } from "hono/proxy";
 
 export interface RelayOptions {
@@ -6,11 +8,16 @@ export interface RelayOptions {
   serverUrl: URL;
   /** Kept here so the page, and the agent looking at it, never sees it. */
   token?: string | undefined;
+  /** Opens the site. Only the link printed at startup carries it. */
+  key?: string | undefined;
   /** The `host:port` values this site is opened on. */
   authorities: () => readonly string[];
 }
 
 const FORWARDED_HEADERS = ["accept", "content-type", "last-event-id"];
+/** The page sends no others. Approving a recovery needs a person at the arm. */
+const COMMAND_KINDS = ["stop", "enable", "disable", "clear_fault"];
+const KEY_COOKIE = "skyfall_key";
 const LOOPBACK_NAMES = ["127.0.0.1", "localhost", "[::1]"];
 
 function isLoopback(url: URL): boolean {
@@ -32,16 +39,24 @@ export function parseServerUrl(value: string, token?: string): URL {
   return url;
 }
 
+function isKey(value: string | undefined, key: string): boolean {
+  const given = Buffer.from(value ?? "");
+  const expected = Buffer.from(key);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
 /**
  * Forwards the few RUA routes the page uses.
  *
  * ROBOT-SAFETY: Anything that reaches these routes can move an arm. Any website
  * open in the same browser can send requests to a local port, so requests must
- * come from this site's own address and origin.
+ * come from this site's own address and origin. Other programs and people on
+ * this computer can send any header they like, so they need the key as well.
  */
 export function createRelay({
   serverUrl,
   token,
+  key,
   authorities,
 }: RelayOptions): Hono {
   const relay = new Hono();
@@ -56,6 +71,26 @@ export function createRelay({
       return context.json({ detail: "Open Skyfall on its own address." }, 403);
     return next();
   });
+
+  if (key !== undefined)
+    relay.use("*", async (context, next) => {
+      if (context.req.path === "/" && isKey(context.req.query("key"), key)) {
+        // The redirect takes the key out of the address bar, where an agent
+        // watching the screen would see it.
+        setCookie(context, KEY_COOKIE, key, {
+          httpOnly: true,
+          sameSite: "Strict",
+        });
+        return context.redirect("/");
+      }
+      if (!isKey(getCookie(context, KEY_COOKIE), key)) {
+        const detail = "Open the link that Skyfall printed when it started.";
+        return context.req.path.startsWith("/rua/")
+          ? context.json({ detail }, 401)
+          : context.text(detail, 401);
+      }
+      return next();
+    });
 
   async function forward(context: Context): Promise<Response> {
     const incoming = new URL(context.req.url);
@@ -82,12 +117,21 @@ export function createRelay({
 
   relay.get("/rua/events", forward);
   relay.get("/rua/instance", forward);
-  relay.get("/rua/state", forward);
-  relay.post("/rua/commands", forward);
+  relay.post("/rua/commands", async (context) => {
+    const body = await context.req.raw
+      .clone()
+      .json()
+      .catch(() => null);
+    if (!COMMAND_KINDS.includes(body?.command?.kind))
+      return context.json(
+        { detail: "Skyfall does not send this command." },
+        403,
+      );
+    return forward(context);
+  });
   relay.post("/rua/operations/:id/completion", forward);
   relay.post("/rua/pose_previews", forward);
   relay.post("/rua/job-runs", forward);
-  relay.get("/rua/job-runs/:id", forward);
   relay.get("/rua/job-runs/:id/completion", forward);
   relay.post("/rua/job-runs/:id/cancel", forward);
   relay.get("/rua/cameras", forward);

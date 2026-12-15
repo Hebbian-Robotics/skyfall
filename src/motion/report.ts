@@ -1,6 +1,12 @@
-import { commandResult, type JobRun, jobOutcome } from "hebbian-rua";
+import {
+  commandPlan,
+  commandResult,
+  type JobRun,
+  jobOutcome,
+} from "hebbian-rua";
 import { type Action, actionName, type StepSize } from "./actions.js";
-import { degrees, distance, toVector, type Vector } from "./geometry.js";
+import { distance, toVector, type Vector } from "./geometry.js";
+import { readableDetail } from "./readable-detail.js";
 
 /** One line about the last press, written to be read from a video frame. */
 export interface Report {
@@ -19,22 +25,6 @@ export function describeAction(action: Action, step: StepSize): string {
   }
 }
 
-const NUMBER = String.raw`-?\d+(?:\.\d+)?`;
-
-/** Server details use radians and meters. The controls use degrees and mm. */
-export function readableDetail(detail: string): string {
-  return detail
-    .replace(
-      new RegExp(`(${NUMBER}) rad(?!ian)(/s)?`, "g"),
-      (_, value: string, rate: string | undefined) =>
-        `${Number(degrees(Number(value)).toFixed(1))}°${rate ?? ""}`,
-    )
-    .replace(
-      new RegExp(`(${NUMBER}) m(?![\\w/])`, "g"),
-      (_, value: string) => `${Math.round(Number(value) * 1000)} mm`,
-    );
-}
-
 function sentence(text: string): string {
   const trimmed = text.trim().replace(/\.$/, "");
   return trimmed
@@ -42,6 +32,8 @@ function sentence(text: string): string {
     : "";
 }
 
+/** A move that ends this far from its target did not get there. */
+export const MISSED_METERS = 0.015;
 /** How far the jaws can end from their target and still count as there. */
 const GRIP_TOLERANCE = 0.06;
 
@@ -49,32 +41,44 @@ export function percentOpen(opening: number): number {
   return Math.round(Math.min(1, Math.max(0, opening)) * 100);
 }
 
+/** Jaw openings, from 0 closed to 1 open. */
+interface GripResult {
+  start: number;
+  target: number;
+  measured: number | null;
+}
+
 /**
  * WHY: The server finishes a grip as "completed" even when the jaws stall
- * against something, so the measured opening decides what to say.
+ * against something, and says so separately as `stopped_short`.
  */
 function reportGrip(
   name: string,
   time: string,
-  { target, measured }: NonNullable<Finished["grip"]>,
+  { start, target, measured }: GripResult,
+  ended: "reached" | "stopped_short" | null,
 ): Report {
   if (measured === null)
     return { tone: "note", text: `${name} sent. Opening unknown.` };
   const percent = percentOpen(measured);
-  if (measured - target > GRIP_TOLERANCE)
+  const short =
+    ended === null
+      ? Math.abs(measured - target) > GRIP_TOLERANCE
+      : ended === "stopped_short";
+  if (!short)
     return {
-      tone: "note",
-      text: `Jaws stopped at ${percent}% open. They may be holding something.`,
+      tone: "done",
+      text: `${name} done in ${time}. Now ${percent}% open.`,
     };
-  if (target - measured > GRIP_TOLERANCE)
-    return {
-      tone: "problem",
-      text: `Jaws stuck at ${percent}% open. Something is in their way.`,
-    };
-  return {
-    tone: "done",
-    text: `${name} done${time && ` in ${time}`}. Now ${percent}% open.`,
-  };
+  return target < start
+    ? {
+        tone: "note",
+        text: `Jaws stopped at ${percent}% open. They may be holding something.`,
+      }
+    : {
+        tone: "problem",
+        text: `Jaws stuck at ${percent}% open. Something is in their way.`,
+      };
 }
 
 export interface Finished {
@@ -84,8 +88,7 @@ export interface Finished {
   seconds: number;
   /** Where the move was meant to end, for moves and turns. */
   target: Vector | null;
-  /** Jaw opening asked for and measured, from 0 to 1, for grips. */
-  grip: { target: number; measured: number | null } | null;
+  grip: GripResult | null;
 }
 
 export function reportFinished(finished: Finished): Report {
@@ -94,46 +97,56 @@ export function reportFinished(finished: Finished): Report {
   const outcome = jobOutcome(run);
   const record = outcome.records.at(-1)?.record;
   const result = commandResult(record);
-  const achieved =
-    record?.phase.kind === "finished" ? record.phase.achieved?.position : null;
-  const missMillimeters =
-    achieved && target
-      ? Math.round(distance(toVector(achieved), target) * 1000)
-      : null;
+  const completion =
+    record?.phase.kind === "finished" ? record.phase : undefined;
+  const achieved = completion?.achieved?.position;
+  const miss = achieved && target ? distance(toVector(achieved), target) : null;
+  const missText =
+    miss === null ? "" : ` ${Math.round(miss * 1000)} mm from its target`;
+  const problem = (text: string, detail = ""): Report => ({
+    tone: "problem",
+    text: [`${name} ${text}.`, sentence(readableDetail(detail))]
+      .filter(Boolean)
+      .join(" "),
+  });
 
   if (outcome.kind === "canceled") return { tone: "note", text: "Stopped." };
-  if (outcome.kind === "refused")
-    return {
-      tone: "problem",
-      text: `${name} refused. ${sentence(readableDetail(outcome.detail))}`,
-    };
+  if (outcome.kind === "refused") return problem("refused", outcome.detail);
+
+  // ROBOT-SAFETY: The server ends a shortened move as "completed", because it
+  // reached the nearer target it chose. It did not do what was asked.
+  const plan = commandPlan(record);
+  const limit = plan?.path_limited?.reason ?? plan?.pose_limited?.advice;
+  if (limit !== undefined) return problem(`was cut short${missText}`, limit);
 
   switch (result?.outcome) {
     case "completed": {
+      if (outcome.kind !== "completed") break;
       const time = `${seconds.toFixed(1)} s`;
-      if (grip) return reportGrip(name, time, grip);
+      if (grip)
+        return reportGrip(
+          name,
+          time,
+          grip,
+          completion?.completion.gripper?.kind ?? null,
+        );
+      if (miss !== null && miss > MISSED_METERS)
+        return problem(`ended${missText}`, "Something may be in the way");
       return {
         tone: "done",
-        text: `${name} done in ${time}.${missMillimeters === null ? "" : ` ${missMillimeters} mm off target.`}`,
+        text: `${name} done in ${time}.${miss === null ? "" : ` ${Math.round(miss * 1000)} mm off target.`}`,
       };
     }
     case "stopped_short":
-      if (grip) return reportGrip(name, "", grip);
-      return {
-        tone: "problem",
-        text: `${name} stopped${missMillimeters === null ? "" : ` ${missMillimeters} mm`} short. Something may be in the way.`,
-      };
+      if (grip) return reportGrip(name, "", grip, "stopped_short");
+      return problem(`stopped${missText}`, "Something may be in the way");
     case "stopped":
     case "superseded":
       return { tone: "note", text: "Stopped." };
-    default: {
-      const detail =
-        result?.detail ??
-        ("failure" in outcome ? outcome.failure.detail : "Outcome unknown");
-      return {
-        tone: "problem",
-        text: `${name} did not finish. ${sentence(readableDetail(detail))}`,
-      };
-    }
   }
+  return problem(
+    "did not finish",
+    result?.detail ??
+      ("failure" in outcome ? outcome.failure.detail : "Outcome unknown"),
+  );
 }

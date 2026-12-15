@@ -1,5 +1,6 @@
 import type { ArmState, Job, RuaClient } from "hebbian-rua";
 import { CommandRefusedError, newOperationId } from "hebbian-rua";
+import { hasTorque } from "../robot/arms.js";
 import { type Action, actionName, type StepSize } from "./actions.js";
 import {
   degrees,
@@ -9,10 +10,11 @@ import {
   toVector,
   type Vector,
 } from "./geometry.js";
+import { readableDetail } from "./readable-detail.js";
 import {
   describeAction,
+  MISSED_METERS,
   type Report,
-  readableDetail,
   reportFinished,
 } from "./report.js";
 import {
@@ -28,10 +30,19 @@ export type PilotClient = Pick<
   "arm" | "getState" | "previewPoses" | "startJobExecution" | "waitForState"
 >;
 
+/**
+ * WHY: Two equal steps would read the same. The number tells a reader that only
+ * sees the page now and then whether a press did anything.
+ */
+interface NumberedReport extends Report {
+  number: number;
+}
+
 export interface ArmActivity {
   /** What the arm is doing now, or null when it is free. */
   busy: { action: Action | null; text: string } | null;
-  report: Report | null;
+  /** The last few results, newest first. */
+  reports: readonly NumberedReport[];
   /** The arm could not return to rest, so turning it off would drop it. */
   restFailed: boolean;
 }
@@ -43,13 +54,17 @@ export interface PilotSnapshot {
 
 type ArmAction = Job["steps"][number]["arms"][string];
 
-const IDLE: ArmActivity = { busy: null, report: null, restFailed: false };
-const OPERATOR = { holder: "agent", label: "Skyfall" } as const;
+const IDLE: ArmActivity = { busy: null, reports: [], restFailed: false };
+const REPORTS_KEPT = 4;
+/** The page cannot tell a person's key from an agent's, so it claims neither. */
+const OPERATOR = { holder: "manual", label: "Skyfall" } as const;
 
 /** How long to wait for the arm to read as settled once its job ends. */
 const SETTLE_TIMEOUT_MILLISECONDS = 1_500;
+/** How long the server has to answer a stop before the page says to cut power. */
+const STOP_TIMEOUT_MILLISECONDS = 2_000;
 /** Past these the arm was moved or pushed, so steps start from where it is. */
-const REBASE_METERS = 0.015;
+const REBASE_METERS = MISSED_METERS;
 const REBASE_RADIANS = 0.2;
 /** A solver-chosen heading may change the wrist by at most this much. */
 const SURPRISE_RADIANS = 0.5;
@@ -60,10 +75,6 @@ const CLOSE_ENOUGH_METERS = 0.003;
 const CLOSE_ENOUGH_RADIANS = 0.05;
 
 class Blocked extends Error {}
-
-export function isOff(arm: Pick<ArmState, "mode">): boolean {
-  return arm.mode === "disabled" || arm.mode === "reconnected";
-}
 
 function angleBetween(a: Quaternion, b: Quaternion): number {
   const dot = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
@@ -89,17 +100,42 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Gives up on the work as soon as the signal aborts. */
+async function orAborted<Result>(
+  work: Promise<Result>,
+  signal: AbortSignal,
+): Promise<Result> {
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 /** Turns one press into one checked step, and says what came of it. */
 export class Pilot {
   #client: PilotClient;
+  #isCurrent: (arm: string) => boolean;
   #listeners = new Set<() => void>();
   #snapshot: PilotSnapshot = { arms: {}, power: null };
   /** Where each arm was last told to be, so small errors do not add up. */
   #intended = new Map<string, Pose>();
+  /** Aborted by Stop, which then says itself how the arm ended up. */
   #interrupt = new AbortController();
+  #jobs = new Set<{ arm: string; cancel: () => Promise<void> }>();
+  #stops = 0;
+  #reports = 0;
 
-  constructor(client: PilotClient) {
+  /** `isCurrent` says whether an arm is still reporting its position. */
+  constructor(client: PilotClient, isCurrent: (arm: string) => boolean) {
     this.#client = client;
+    this.#isCurrent = isCurrent;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -121,6 +157,17 @@ export class Pilot {
     });
   }
 
+  #say(arm: string, report: Report): void {
+    const { reports } = this.#snapshot.arms[arm] ?? IDLE;
+    this.#reports += 1;
+    this.#setArm(arm, {
+      reports: [{ ...report, number: this.#reports }, ...reports].slice(
+        0,
+        REPORTS_KEPT,
+      ),
+    });
+  }
+
   #arm(name: string): ArmState | undefined {
     return this.#client.getState()?.arms.find(({ arm }) => arm === name);
   }
@@ -129,38 +176,33 @@ export class Pilot {
     // ROBOT-SAFETY: Presses are never queued. A queued step would run on a
     // picture the agent has not seen yet.
     if (this.#snapshot.power || this.#snapshot.arms[name]?.busy) {
-      this.#setArm(name, {
-        report: {
-          tone: "note",
-          text: `Ignored ${actionName(action).toLowerCase()}. Wait for this step to finish.`,
-        },
+      this.#say(name, {
+        tone: "note",
+        text: `Ignored ${actionName(action).toLowerCase()}. The arm was still busy.`,
       });
       return;
     }
     const interrupt = this.#interrupt.signal;
     this.#setArm(name, {
       busy: { action, text: describeAction(action, step) },
-      report: null,
       restFailed: false,
     });
+    let report: Report;
     try {
-      const report = await this.#step(name, action, step, interrupt);
-      this.#setArm(name, { busy: null, report });
+      report = await this.#step(name, action, step, interrupt);
     } catch (error: unknown) {
       this.#intended.delete(name);
-      this.#setArm(name, {
-        busy: null,
-        report: interrupt.aborted
-          ? { tone: "note", text: "Stopped." }
-          : {
-              tone: "problem",
-              text:
-                error instanceof Blocked
-                  ? error.message
-                  : `${describeAction(action, step)} failed. ${readableDetail(message(error))}`,
-            },
-      });
+      report = {
+        tone: "problem",
+        text:
+          error instanceof Blocked
+            ? error.message
+            : `${describeAction(action, step)} failed. ${readableDetail(message(error))}`,
+      };
     }
+    if (interrupt.aborted) return;
+    this.#setArm(name, { busy: null });
+    this.#say(name, report);
   }
 
   async #step(
@@ -175,6 +217,12 @@ export class Pilot {
       throw new Blocked("Something else is moving this arm. Wait for it.");
     if (arm.mode !== "holding")
       throw new Blocked("This arm cannot move yet. Turn the motors on first.");
+    // ROBOT-SAFETY: The server repeats an arm's last reading when the arm goes
+    // quiet. A step must not be planned from where the arm used to be.
+    if (!this.#isCurrent(name))
+      throw new Blocked(
+        "This arm stopped reporting its position. Wait for it.",
+      );
 
     let command: ArmAction;
     let pose: Pose | null = null;
@@ -208,6 +256,7 @@ export class Pilot {
         opening === null
           ? null
           : {
+              start: arm.gripper_opening ?? opening,
               target: opening,
               measured: this.#arm(name)?.gripper_opening ?? null,
             },
@@ -232,24 +281,43 @@ export class Pilot {
     options: { purpose: string; revision: number; interrupt: AbortSignal },
   ) {
     const { purpose, revision, interrupt } = options;
-    interrupt.throwIfAborted();
-    const job = await this.#client.startJobExecution(
-      { steps: [{ arms: { [name]: command } }] },
-      purpose,
-      undefined,
-      { expectedRevisions: { [name]: revision }, operator: OPERATOR },
+    return orAborted(
+      this.#execute(name, command, purpose, revision, interrupt),
+      interrupt,
     );
-    // ROBOT-SAFETY: Stop can reach the server before this job does. Cancel the
-    // job by ID as well, so a late arrival cannot start moving.
-    const cancel = () => void job.cancel().catch(() => undefined);
-    if (interrupt.aborted) cancel();
-    else interrupt.addEventListener("abort", cancel, { once: true });
+  }
+
+  async #execute(
+    name: string,
+    command: ArmAction,
+    purpose: string,
+    revision: number,
+    interrupt: AbortSignal,
+  ) {
+    let submitted: { arm: string; cancel: () => Promise<void> } | null = null;
     try {
+      const job = await this.#client.startJobExecution(
+        { steps: [{ arms: { [name]: command } }] },
+        purpose,
+        undefined,
+        {
+          expectedRevisions: { [name]: revision },
+          operator: OPERATOR,
+          // ROBOT-SAFETY: This runs before the job is sent. Stop can then cancel
+          // a job the server has not seen yet, and the server turns it away when
+          // it arrives. After a stop, throwing here keeps it from being sent.
+          onSubmission: (cancel) => {
+            interrupt.throwIfAborted();
+            submitted = { arm: name, cancel };
+            this.#jobs.add(submitted);
+          },
+        },
+      );
       const run = await job.wait();
       await this.#settled(name);
       return run;
     } finally {
-      interrupt.removeEventListener("abort", cancel);
+      if (submitted) this.#jobs.delete(submitted);
     }
   }
 
@@ -258,13 +326,16 @@ export class Pilot {
    * step reported as done too early would show old numbers and refuse the next
    * press.
    */
-  async #settled(name: string): Promise<void> {
-    await this.#client
+  #settled(name: string): Promise<boolean> {
+    return this.#client
       .waitForState(
         ({ arms }) => arms.find(({ arm }) => arm === name)?.mode !== "moving",
         { fresh: true, timeoutMilliseconds: SETTLE_TIMEOUT_MILLISECONDS },
       )
-      .catch(() => undefined);
+      .then(
+        () => true,
+        () => false,
+      );
   }
 
   #start(arm: ArmState): Pose {
@@ -373,24 +444,50 @@ export class Pilot {
   async stop(arms: readonly string[]): Promise<void> {
     this.#interrupt.abort();
     this.#interrupt = new AbortController();
-    const answers = await Promise.allSettled(
-      arms.map((arm) =>
-        this.#client.arm(arm, { waitForOutcome: false }).stop(),
-      ),
+    this.#stops += 1;
+    const turn = this.#stops;
+    await Promise.all(
+      arms.map(async (arm) => {
+        this.#setArm(arm, { busy: { action: null, text: "Stopping" } });
+        const report = await this.#stopArm(arm);
+        this.#intended.delete(arm);
+        // A newer stop is still on its way and will say how it went.
+        if (turn !== this.#stops) return;
+        this.#setArm(arm, { busy: null });
+        this.#say(arm, report);
+      }),
     );
-    for (const [index, arm] of arms.entries()) {
-      this.#intended.delete(arm);
-      const answer = answers[index];
-      if (answer?.status === "rejected")
-        this.#setArm(arm, {
-          report: {
-            tone: "problem",
-            text: `Stop did not get through. Use the power cutoff. ${message(answer.reason)}`,
-          },
-        });
-      else if (!this.#snapshot.arms[arm]?.busy)
-        this.#setArm(arm, { report: { tone: "note", text: "Stopped." } });
+  }
+
+  async #stopArm(arm: string): Promise<Report> {
+    const cancels = [...this.#jobs]
+      .filter((job) => job.arm === arm)
+      .map((job) => job.cancel());
+    try {
+      const [answer] = await orAborted(
+        Promise.all([
+          this.#client.arm(arm, { waitForOutcome: false }).stop(),
+          ...cancels,
+        ]),
+        AbortSignal.timeout(STOP_TIMEOUT_MILLISECONDS),
+      );
+      if (answer.status === "refused")
+        return {
+          tone: "problem",
+          text: `Stop refused. Use the power cutoff. ${readableDetail(answer.detail)}`,
+        };
+    } catch (error: unknown) {
+      return {
+        tone: "problem",
+        text: `Stop did not get through. Use the power cutoff. ${message(error)}`,
+      };
     }
+    return (await this.#settled(arm))
+      ? { tone: "note", text: "Stopped." }
+      : {
+          tone: "problem",
+          text: "Stop was sent, but the arm has not shown that it is still. Use the power cutoff if it moves.",
+        };
   }
 
   async turnOn(arms: readonly string[]): Promise<void> {
@@ -399,8 +496,8 @@ export class Pilot {
     await Promise.all(
       arms.map((arm) =>
         this.#attempt(arm, "Motors did not turn on", async () => {
-          const mode = this.#arm(arm)?.mode;
-          if (mode === "holding" || mode === "moving") return null;
+          const state = this.#arm(arm);
+          if (state && hasTorque(state)) return null;
           await this.#command(arm, "enable");
           return "Motors on. Holding still.";
         }),
@@ -425,15 +522,15 @@ export class Pilot {
     for (const arm of arms) {
       if (interrupt.aborted) break;
       const state = this.#arm(arm);
-      if (!state || isOff(state)) continue;
-      await this.#attempt(arm, "Motors stay on", async () => {
+      if (!state || !hasTorque(state)) continue;
+      const result = await this.#attempt(arm, "Motors stay on", async () => {
         if (!inPlace) await this.#rest(state, interrupt);
         interrupt.throwIfAborted();
         await this.#command(arm, "disable");
         return "Motors off.";
       });
-      const failed = this.#snapshot.arms[arm]?.report?.tone === "problem";
-      if (failed && !inPlace) this.#setArm(arm, { restFailed: true });
+      if (result === "failed" && !inPlace)
+        this.#setArm(arm, { restFailed: true });
     }
     this.#update({ power: null });
   }
@@ -441,7 +538,6 @@ export class Pilot {
   async #rest(arm: ArmState, interrupt: AbortSignal): Promise<void> {
     this.#setArm(arm.arm, {
       busy: { action: null, text: "Returning to rest" },
-      report: null,
     });
     const { phase } = await this.#run(
       arm.arm,
@@ -488,23 +584,23 @@ export class Pilot {
     arm: string,
     failure: string,
     run: () => Promise<string | null>,
-  ): Promise<void> {
+  ): Promise<"done" | "failed" | "stopped"> {
+    const interrupt = this.#interrupt.signal;
     this.#intended.delete(arm);
     this.#setArm(arm, { restFailed: false });
+    let report: Report | null;
     try {
       const text = await run();
-      this.#setArm(arm, {
-        busy: null,
-        report: text === null ? null : { tone: "note", text },
-      });
+      report = text === null ? null : { tone: "note", text };
     } catch (error: unknown) {
-      this.#setArm(arm, {
-        busy: null,
-        report: {
-          tone: "problem",
-          text: `${failure}. ${readableDetail(message(error))}`,
-        },
-      });
+      report = {
+        tone: "problem",
+        text: `${failure}. ${readableDetail(message(error))}`,
+      };
     }
+    if (interrupt.aborted) return "stopped";
+    this.#setArm(arm, { busy: null });
+    if (report) this.#say(arm, report);
+    return report?.tone === "problem" ? "failed" : "done";
   }
 }

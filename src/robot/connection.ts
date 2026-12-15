@@ -1,31 +1,64 @@
 import { createRuaClient, type RobotState } from "hebbian-rua";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Pilot } from "../motion/pilot.js";
+import { createFeedback } from "./feedback.js";
 import { SERVER_URL } from "./server-url.js";
 
 const client = createRuaClient(SERVER_URL);
-export const pilot = new Pilot(client);
+const feedback = createFeedback();
+export const pilot = new Pilot(client, feedback.isCurrent);
 
-/** The server sends state continuously, so silence means it is out of date. */
+/** The server sends state ten times a second, so silence means it is gone. */
 const STALE_MILLISECONDS = 2_000;
-/** The server can send a hundred states a second. A screen needs far fewer. */
 const RENDER_MILLISECONDS = 66;
 
-/** Live state, or null while there is nothing current to show. */
-export function useRobot(): RobotState | null {
-  const [state, setState] = useState<RobotState | null>(null);
+export interface Robot {
+  /** The newest state, kept when contact is lost. Null before the first one. */
+  state: RobotState | null;
+  /** Whether the server is still sending state. */
+  connected: boolean;
+  /** Arms whose reading is old, so the arm may not be where the page shows it. */
+  quiet: readonly string[];
+}
+
+/**
+ * ROBOT-SAFETY: The last known arms stay after contact is lost. The server may
+ * still be moving them, so Stop must keep knowing which arms to stop.
+ */
+export function useRobot(): Robot {
+  const [robot, setRobot] = useState<Robot>({
+    state: null,
+    connected: false,
+    quiet: [],
+  });
   useEffect(() => {
+    let state: RobotState | null = null;
     let receivedAt = -Infinity;
-    const stopState = client.onState(() => {
+    let linked = false;
+    const show = () => {
+      const connected =
+        linked && performance.now() - receivedAt < STALE_MILLISECONDS;
+      const quiet = (state?.arms ?? [])
+        .map(({ arm }) => arm)
+        .filter((arm) => !connected || !feedback.isCurrent(arm));
+      setRobot((previous) =>
+        previous.state === state &&
+        previous.connected === connected &&
+        previous.quiet.join() === quiet.join()
+          ? previous
+          : { state, connected, quiet },
+      );
+    };
+    const stopState = client.onState((next) => {
+      state = next;
+      linked = true;
       receivedAt = performance.now();
+      feedback.observe(next.arms);
     });
     const stopConnection = client.onConnectionChange((connected) => {
-      if (!connected) setState(null);
+      linked = connected;
     });
-    const timer = setInterval(() => {
-      const current = performance.now() - receivedAt < STALE_MILLISECONDS;
-      setState(current ? client.getState() : null);
-    }, RENDER_MILLISECONDS);
+    const timer = setInterval(show, RENDER_MILLISECONDS);
     client.start();
     return () => {
       clearInterval(timer);
@@ -33,7 +66,7 @@ export function useRobot(): RobotState | null {
       stopConnection();
     };
   }, []);
-  return state;
+  return robot;
 }
 
 export function usePilot() {

@@ -14,9 +14,10 @@ import {
   type KeyBinding,
   type Side,
 } from "../motion/keys.js";
-import { type ArmActivity, isOff } from "../motion/pilot.js";
-import { percentOpen, readableDetail } from "../motion/report.js";
-import { armProblem, armTitle } from "../robot/arms.js";
+import type { ArmActivity } from "../motion/pilot.js";
+import { readableDetail } from "../motion/readable-detail.js";
+import { percentOpen } from "../motion/report.js";
+import { armProblem, armTitle, hasTorque } from "../robot/arms.js";
 import { toolReadout } from "./robot-view.js";
 import { Segments } from "./segments.js";
 
@@ -35,6 +36,8 @@ type ArmPanelProps = {
   mode: Mode;
   onMode: (mode: Mode) => void;
   activity: ArmActivity | undefined;
+  /** The arm stopped reporting, so what the page shows of it may be old. */
+  quiet: boolean;
   onPress: (action: Action) => void;
   onClearFault: () => void;
   onLetGo: () => void;
@@ -53,6 +56,7 @@ export function ArmPanel({
   mode,
   onMode,
   activity,
+  quiet,
   onPress,
   onClearFault,
   onLetGo,
@@ -60,16 +64,18 @@ export function ArmPanel({
   const title = armTitle(arm.arm);
   const busy = activity?.busy ?? null;
   const problem = armProblem(arm);
-  const off = isOff(arm);
+  const off = !hasTorque(arm);
   const moving = busy !== null || arm.mode === "moving";
-  const status = problem
-    ? "Problem"
-    : off
-      ? "Off"
-      : moving
-        ? "Moving"
-        : "Ready";
-  const ready = !problem && !off;
+  const status = quiet
+    ? "No contact"
+    : problem
+      ? "Problem"
+      : off
+        ? "Off"
+        : moving
+          ? "Moving"
+          : "Ready";
+  const ready = !quiet && !problem && !off;
 
   const key = (binding: KeyBinding) => {
     const running = sameAction(busy?.action, binding.action);
@@ -135,7 +141,7 @@ export function ArmPanel({
         )}
         <Badge
           data-testid="status"
-          variant={status === "Problem" ? "destructive" : "secondary"}
+          variant={quiet || problem ? "destructive" : "secondary"}
           className={cn(
             status === "Ready" && "bg-success text-white",
             status === "Moving" && "bg-arm text-white",
@@ -145,7 +151,12 @@ export function ArmPanel({
         </Badge>
       </header>
       {arm.tool && (
-        <dl className="grid grid-cols-3 gap-1.5 tabular-nums">
+        <dl
+          className={cn(
+            "grid grid-cols-3 gap-1.5 tabular-nums",
+            quiet && "opacity-50",
+          )}
+        >
           {toolReadout(toVector(arm.tool.position), floor).map(
             ({ label, value }) => (
               <div
@@ -184,6 +195,7 @@ export function ArmPanel({
         </>
       )}
       <ArmReport
+        quiet={quiet}
         problem={problem}
         faulted={arm.mode === "faulted"}
         off={off}
@@ -195,8 +207,12 @@ export function ArmPanel({
   );
 }
 
-/** What the last press did. Its height is fixed so no button ever shifts. */
+/**
+ * What is happening, then the last results with the newest first. Its height is
+ * fixed so no button ever shifts. Older results fall off the end.
+ */
 function ArmReport({
+  quiet,
   problem,
   faulted,
   off,
@@ -204,6 +220,7 @@ function ArmReport({
   onClearFault,
   onLetGo,
 }: {
+  quiet: boolean;
   problem: string | null;
   faulted: boolean;
   off: boolean;
@@ -212,34 +229,46 @@ function ArmReport({
   onLetGo: () => void;
 }) {
   const busy = activity?.busy;
-  const report = activity?.report;
-  let text = off ? "Motors are off." : "Waiting for a key.";
-  let alarming = false;
-  if (problem) {
-    text = readableDetail(problem);
-    alarming = true;
-  } else if (busy) {
-    text =
-      report?.tone === "note"
-        ? `${busy.text}. ${report.text}`
-        : `${busy.text}…`;
-  } else if (report) {
-    text = report.text;
-    alarming = report.tone === "problem";
-  }
+  const reports = activity?.reports ?? [];
+  const alarm = quiet
+    ? "No word from this arm. It may not be where this shows. Stop still works."
+    : problem && readableDetail(problem);
+  const now = busy
+    ? `${busy.text}…`
+    : reports.length === 0 && !alarm
+      ? off
+        ? "Motors are off."
+        : "Waiting for a key."
+      : null;
   return (
-    <div
-      role="status"
-      data-testid="report"
-      className="flex h-25 shrink-0 flex-col items-start gap-1.5 overflow-y-auto leading-snug @sm:h-10.5 @sm:flex-row @sm:justify-between"
-    >
-      <p className={cn(alarming && "text-destructive")}>{text}</p>
-      {problem && faulted && (
+    <div className="flex min-h-20 shrink-0 grow basis-20 flex-col items-start gap-1.5 leading-5 @sm:flex-row @sm:justify-between">
+      <div
+        role="log"
+        data-testid="report"
+        className="min-h-0 flex-1 self-stretch overflow-hidden"
+      >
+        {alarm && <p className="text-destructive">{alarm}</p>}
+        {now && <p className="font-medium">{now}</p>}
+        {reports.map(({ number, tone, text }, index) => (
+          <p
+            key={number}
+            className={cn(
+              index > 0 || busy || alarm
+                ? "text-muted-foreground"
+                : tone === "problem" && "text-destructive",
+            )}
+          >
+            <span className="mr-1.5 font-medium tabular-nums">{number}</span>
+            {text}
+          </p>
+        ))}
+      </div>
+      {!quiet && faulted && (
         <Button variant="outline" size="sm" onClick={onClearFault}>
           Clear fault
         </Button>
       )}
-      {!problem && !busy && activity?.restFailed && !off && (
+      {!quiet && !busy && activity?.restFailed && !off && (
         <Button variant="destructive" size="sm" onClick={onLetGo}>
           Turn off here, arm drops
         </Button>

@@ -32,19 +32,35 @@ export function armTitle(name: string): string {
   return /^(left|right)$/i.test(words) ? `${title} arm` : title;
 }
 
+/** Powered and able to hold itself up. Every other mode may let the arm drop. */
+export function hasTorque({ mode }: Pick<ArmState, "mode">): boolean {
+  return mode === "holding" || mode === "moving";
+}
+
+function describeInterlock(interlock: ArmState["interlocks"][number]): string {
+  switch (interlock.kind) {
+    case "recovery_approval_required":
+      return "A person must check and support this arm, then approve recovery with the rua CLI.";
+    case "arm_disconnected":
+      return "The server is holding this arm until it reconnects.";
+    case "control_ledger_unavailable":
+      return "The server cannot record commands, so it refuses movement. Check its disk and log.";
+  }
+}
+
 /** What keeps this arm from moving, if anything. */
 export function armProblem(arm: ArmState): string | null {
   if (arm.mode === "disconnected")
-    return "Disconnected. Check the arm's power and cable.";
-  const approval = arm.interlocks.some(
+    return "Disconnected, and it may have dropped. Check the arm's power and cable.";
+  const approval = arm.interlocks.find(
     ({ kind }) => kind === "recovery_approval_required",
   );
-  if (approval)
-    return "A person must check and support this arm, then approve recovery with the rua CLI.";
+  if (approval) return describeInterlock(approval);
+  if (arm.mode === "faulted")
+    return `Motors cut out, so the arm may have dropped. ${arm.fault ?? ""}`.trim();
   if (arm.fault) return arm.fault;
-  if (arm.mode === "faulted") return "The arm reported a fault.";
   if (arm.recovery_issue) return arm.recovery_issue.detail;
-  if (arm.interlocks.length > 0)
-    return "The server is holding this arm until it reconnects.";
-  return null;
+  if (arm.active_trip) return `Protective stop. ${arm.active_trip}`;
+  const [interlock] = arm.interlocks;
+  return interlock ? describeInterlock(interlock) : null;
 }

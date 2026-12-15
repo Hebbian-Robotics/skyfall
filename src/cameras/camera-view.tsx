@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SERVER_URL } from "../robot/server-url.js";
 import { cameraTitle, type Feed } from "./feed.js";
 
-const SNAPSHOT_MILLISECONDS = 100;
+/** RUA answers four camera requests at a time, shared by every camera. */
+const SNAPSHOT_MILLISECONDS = 250;
 const STALE_MILLISECONDS = 1_500;
 
 /** A live picture that says so when it stops being live. */
@@ -31,10 +32,14 @@ export function CameraView({ feed }: { feed: Feed }) {
     <div className="relative size-full bg-picture *:size-full *:object-contain">
       {feed.kind === "video" ? (
         <Video track={feed.track} onFrame={onFrame} />
-      ) : (
+      ) : feed.kind === "snapshots" ? (
         <Snapshots name={feed.name} onFrame={onFrame} />
+      ) : (
+        <p className="grid! place-items-center font-medium text-picture-foreground">
+          No signal
+        </p>
       )}
-      {condition !== "live" && (
+      {feed.kind !== "lost" && condition !== "live" && (
         <p className="absolute inset-0 grid place-items-center bg-picture/75 font-medium text-picture-foreground">
           {condition === "waiting" ? "Waiting for picture" : "Picture frozen"}
         </p>
@@ -64,9 +69,15 @@ function Video({
   return <VideoTrack ref={element} trackRef={track} />;
 }
 
-/** The query is shared, so showing a camera twice does not fetch it twice. */
+/**
+ * WHY: The server repeats its last picture for a few seconds after a camera
+ * stops. A picture with the same capture time is not a new one.
+ *
+ * The query is shared, so showing a camera twice does not fetch it twice.
+ */
 function Snapshots({ name, onFrame }: { name: string; onFrame: () => void }) {
   const image = useRef<HTMLImageElement>(null);
+  const lastCapture = useRef<string | null>(null);
   const { data: picture } = useQuery({
     queryKey: ["snapshot", name],
     queryFn: async ({ signal }) => {
@@ -75,7 +86,10 @@ function Snapshots({ name, onFrame }: { name: string; onFrame: () => void }) {
         { cache: "no-store", signal },
       );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.blob();
+      return {
+        blob: await response.blob(),
+        capturedAt: response.headers.get("x-captured-at-unix-ns"),
+      };
     },
     retry: false,
     structuralSharing: false,
@@ -85,9 +99,11 @@ function Snapshots({ name, onFrame }: { name: string; onFrame: () => void }) {
   });
   useEffect(() => {
     if (!picture || !image.current) return;
-    const url = URL.createObjectURL(picture);
+    const url = URL.createObjectURL(picture.blob);
     image.current.src = url;
-    onFrame();
+    const { capturedAt } = picture;
+    if (capturedAt === null || capturedAt !== lastCapture.current) onFrame();
+    lastCapture.current = capturedAt;
     return () => URL.revokeObjectURL(url);
   }, [picture, onFrame]);
   return <img ref={image} alt={`${cameraTitle(name)} camera`} />;
