@@ -79,7 +79,7 @@ stops sending.
   on screen and keeps working when the robot's live state is lost. The page says
   "Stopped" only once the arm reads as still.
 - An arm that stops reporting its position takes no new steps.
-- A step that was cut short or ended more than 15 mm off is shown as a problem.
+- A step that was cut short or ended more than 15 mm or 6° off is shown as a problem.
 - Keys typed into a form never move an arm.
 - The page only opens on this computer and needs the printed link. Other websites
   cannot send commands through it.
