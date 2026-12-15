@@ -1,0 +1,99 @@
+import { describe, expect, test } from "vitest";
+import { STEP_SIZES } from "../src/motion/actions.js";
+import { aboutAxis, rotate, toVector, UP } from "../src/motion/geometry.js";
+import { directionKeys, gripKeys } from "../src/motion/keys.js";
+import {
+  gripTarget,
+  moveCandidates,
+  type Pose,
+  turnCandidate,
+} from "../src/motion/targets.js";
+import { chooseArms } from "../src/robot/arms.js";
+import { armState } from "./arm.js";
+
+const STEP = { millimeters: 100, degrees: 90 };
+const from: Pose = { position: [0.2, 0, 0.1], quaternion: [1, 0, 0, 0] };
+const rounded = (values: readonly number[] | null | undefined) =>
+  values?.map((value) => Number(value.toFixed(4)) + 0);
+
+describe("moving", () => {
+  test.each([
+    ["forward", [0.3, 0, 0.1]],
+    ["back", [0.1, 0, 0.1]],
+    ["left", [0.2, 0.1, 0.1]],
+    ["right", [0.2, -0.1, 0.1]],
+    ["up", [0.2, 0, 0.2]],
+    ["down", [0.2, 0, 0]],
+  ] as const)("%s follows the robot's own directions", (move, position) => {
+    const [best] = moveCandidates(armState(), from, move, STEP);
+    expect(rounded(best?.position)).toEqual(position);
+  });
+
+  test("a sideways step turns the gripper with the swinging arm", () => {
+    const [best] = moveCandidates(armState(), from, "left", STEP);
+    const swing = Math.atan2(0.1, 0.2);
+    expect(rounded(best?.quaternion)).toEqual(
+      rounded(rotate(aboutAxis(UP, swing), from.quaternion)),
+    );
+  });
+
+  test("an arm with six joints first tries to keep its heading", () => {
+    const arm = armState({ measured_joints: [0, 0, 0, 0, 0, 0] });
+    const [best] = moveCandidates(arm, from, "left", STEP);
+    expect(best?.quaternion).toEqual(from.quaternion);
+  });
+});
+
+test("tilting a gripper that points down up makes it point away", () => {
+  const { quaternion } = turnCandidate(
+    armState(),
+    from,
+    [0, 0, -1],
+    "tilt up",
+    STEP,
+  );
+  // Where the tool's own +Z, from palm to fingertips, ends up.
+  const [x, y, z, w] = quaternion ?? [0, 0, 0, 1];
+  const pointing = [
+    2 * (x * z + w * y),
+    2 * (y * z - w * x),
+    w * w + z * z - x * x - y * y,
+  ];
+  expect(rounded(pointing)).toEqual([1, 0, 0]);
+});
+
+test("grip steps stay between closed and open", () => {
+  expect(gripTarget("narrower", 0.05)).toBe(0);
+  expect(gripTarget("wider", 0.95)).toBe(1);
+  expect(gripTarget("wider", 0.5)).toBeCloseTo(0.6);
+});
+
+test("no key does two things", () => {
+  const arm = armState({ measured_joints: [0, 0, 0, 0, 0, 0] });
+  for (const mode of ["move", "turn"] as const) {
+    const keys = (["left", "right"] as const)
+      .flatMap((side) => [...directionKeys(side, mode, arm), ...gripKeys(side)])
+      .flatMap((binding) => (binding ? [binding.key] : []));
+    expect(new Set([...keys, "-", "=", " ", "1", "2"]).size).toBe(
+      keys.length + 5,
+    );
+  }
+});
+
+test("arms get the keys on the side where they stand", () => {
+  const at = (arm: string, y: number) =>
+    armState({
+      arm,
+      fixed_joint_origins: [
+        { joint: "pan", origin_meters: toVector([0, y, 0]) },
+      ],
+    });
+  const pair = chooseArms([at("b", -0.2), at("a", 0.2)], {});
+  expect([pair.left?.arm, pair.right?.arm]).toEqual(["a", "b"]);
+  expect(chooseArms([at("only", -0.2)], {}).left?.arm).toBe("only");
+});
+
+test("the default step sits between finer and coarser ones", () => {
+  const sizes = STEP_SIZES.map(({ millimeters }) => millimeters);
+  expect(sizes).toEqual([...sizes].sort((a, b) => a - b));
+});

@@ -1,0 +1,366 @@
+import { cn } from "cn";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { AddCamera } from "../cameras/add-camera.js";
+import { useCameras } from "../cameras/camera-provider.js";
+import { CameraView } from "../cameras/camera-view.js";
+import { cameraTitle, type Feed } from "../cameras/feed.js";
+import { DEFAULT_STEP, type Mode, STEP_SIZES } from "../motion/actions.js";
+import { directionKeys, gripKeys, keycap, type Side } from "../motion/keys.js";
+import { isOff } from "../motion/pilot.js";
+import { chooseArms } from "../robot/arms.js";
+import { pilot, usePilot, useRobot } from "../robot/connection.js";
+import { ArmPanel } from "./arm-panel.js";
+import { agentBrief } from "./brief.js";
+import { CopyButton } from "./copy-button.js";
+import { RobotView } from "./robot-view.js";
+import { Segments } from "./segments.js";
+
+const SIDES: readonly Side[] = ["left", "right"];
+
+/** Whether a key belongs to a form or dialog and not to the arms. */
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    target.closest("input, textarea, select, [role=dialog]") !== null
+  );
+}
+
+export function App() {
+  const robot = useRobot();
+  const { feeds } = useCameras();
+  const { arms: activity, power } = usePilot();
+  const [chosen, setChosen] = useState<Partial<Record<Side, string>>>({});
+  const [modes, setModes] = useState<Record<Side, Mode>>({
+    left: "move",
+    right: "move",
+  });
+  const [shift, setShift] = useState(false);
+  const [stepIndex, setStepIndex] = useState(DEFAULT_STEP);
+  const [camera, setCamera] = useState<string | null>(null);
+
+  const allArms = robot?.arms ?? [];
+  const arms = chooseArms(allArms, chosen);
+  const shown = SIDES.flatMap((side) => {
+    const arm = arms[side];
+    return arm
+      ? [{ side, arm, mode: shift ? ("turn" as const) : modes[side] }]
+      : [];
+  });
+  const step = STEP_SIZES[stepIndex] ?? { millimeters: 25, degrees: 10 };
+  const floor = robot?.surface_guard?.surface_height_meters ?? 0;
+  const names = shown.map(({ arm }) => arm.arm);
+  const stop = () => void pilot.stop(allArms.map(({ arm }) => arm));
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Shift") setShift(true);
+    // ROBOT-SAFETY: Escape stops whatever has focus, and still closes a dialog.
+    if (event.key === "Escape") {
+      if (!event.repeat) stop();
+      return;
+    }
+    // ROBOT-SAFETY: Keys meant for a form must never move an arm.
+    if (isTyping(event.target)) return;
+    // Preventing the default keeps Space from pressing the last clicked button.
+    if (event.key === " ") {
+      event.preventDefault();
+      if (!event.repeat) stop();
+      return;
+    }
+    // ROBOT-SAFETY: A held key is still one press.
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = keycap(event);
+    const feed = feeds[Number(key) - 1];
+    if (feed) return setCamera(feed.name);
+    if (key === "-" || key === "_")
+      return setStepIndex((index) => Math.max(0, index - 1));
+    if (key === "=" || key === "+")
+      return setStepIndex((index) =>
+        Math.min(STEP_SIZES.length - 1, index + 1),
+      );
+    for (const { side, arm } of shown) {
+      const mode = event.shiftKey ? "turn" : modes[side];
+      const binding = [
+        ...directionKeys(side, mode, arm),
+        ...gripKeys(side),
+      ].find((candidate) => candidate?.key === key);
+      if (binding) void pilot.press(arm.arm, binding.action, step);
+    }
+  });
+  const onKeyUp = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Shift") setShift(false);
+    if (event.key === " " && !isTyping(event.target)) event.preventDefault();
+  });
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => onKeyDown(event);
+    const up = (event: KeyboardEvent) => onKeyUp(event);
+    const blur = () => setShift(false);
+    window.addEventListener("keydown", down, { capture: true });
+    window.addEventListener("keyup", up, { capture: true });
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down, { capture: true });
+      window.removeEventListener("keyup", up, { capture: true });
+      window.removeEventListener("blur", blur);
+    };
+  }, []);
+
+  const anyOn = shown.some(({ arm }) => !isOff(arm));
+  const allOn = shown.length > 0 && shown.every(({ arm }) => !isOff(arm));
+  const moving = names.some((name) => activity[name]?.busy);
+  const powerText =
+    power === "turning on"
+      ? "Turning on"
+      : power === "turning off"
+        ? "Returning to rest"
+        : allOn
+          ? "Motors on"
+          : anyOn
+            ? "Some motors off"
+            : "Motors off";
+
+  const twoArms = shown.length > 1;
+  const robotView = robot && shown.length > 0 && (
+    <RobotView
+      arms={shown}
+      jointNames={robot.joint_names}
+      floor={floor}
+      stepMillimeters={step.millimeters}
+    />
+  );
+
+  return (
+    <main className="grid h-dvh min-h-160 grid-rows-[auto_minmax(0,1fr)] gap-3 p-3 max-lg:h-auto max-lg:grid-rows-none max-lg:pb-18">
+      <header className="flex items-center gap-2">
+        <h1 className="mr-auto pl-1 text-lg font-semibold tracking-tight">
+          Skyfall
+        </h1>
+        <AddCamera />
+        <CopyButton
+          text={agentBrief(arms)}
+          label="Copy agent brief"
+          disabled={!robot}
+        />
+        <div className="ml-2 flex h-8 items-center gap-2.5 rounded-lg border bg-card px-3">
+          <Switch
+            id="motors"
+            checked={allOn}
+            disabled={!robot || power !== null || moving}
+            onCheckedChange={() =>
+              void (allOn ? pilot.turnOff(names) : pilot.turnOn(names))
+            }
+          />
+          <Label htmlFor="motors" data-testid="power">
+            {powerText}
+          </Label>
+        </div>
+      </header>
+      <div
+        className={cn(
+          "grid min-h-0 gap-3",
+          twoArms
+            ? "lg:grid-cols-[minmax(0,1fr)_35rem]"
+            : "lg:grid-cols-[minmax(0,1fr)_28rem]",
+        )}
+      >
+        <Cameras
+          feeds={feeds}
+          selected={camera}
+          onSelect={setCamera}
+          connected={robot !== null}
+        >
+          {twoArms && robotView}
+        </Cameras>
+        <div className="flex min-h-0 min-w-0 flex-col gap-3">
+          {!twoArms && robotView && (
+            <div className="min-h-32 flex-1 max-lg:h-72 max-lg:flex-none">
+              {robotView}
+            </div>
+          )}
+          {shown.length > 0 ? (
+            <>
+              <div
+                className={cn(
+                  "grid min-h-0",
+                  twoArms ? "flex-1 grid-cols-2 gap-3" : "shrink-0",
+                )}
+              >
+                {shown.map(({ side, arm, mode }) => (
+                  <ArmPanel
+                    key={side}
+                    side={side}
+                    arm={arm}
+                    floor={floor}
+                    choices={
+                      allArms.length > 2
+                        ? allArms
+                            .map(({ arm: name }) => name)
+                            .filter(
+                              (name) =>
+                                name === arm.arm || !names.includes(name),
+                            )
+                        : []
+                    }
+                    onChoose={(name) =>
+                      setChosen((previous) => ({ ...previous, [side]: name }))
+                    }
+                    mode={mode}
+                    onMode={(next) =>
+                      setModes((previous) => ({ ...previous, [side]: next }))
+                    }
+                    activity={activity[arm.arm]}
+                    onPress={(action) =>
+                      void pilot.press(arm.arm, action, step)
+                    }
+                    onClearFault={() => void pilot.clearFault(arm.arm)}
+                    onLetGo={() =>
+                      void pilot.turnOff([arm.arm], { inPlace: true })
+                    }
+                  />
+                ))}
+              </div>
+              <StepSize index={stepIndex} onChange={setStepIndex} />
+            </>
+          ) : (
+            <div className="flex-1" />
+          )}
+          {/* ROBOT-SAFETY: Stop stays on screen however small the window is. */}
+          <Button
+            variant="stop"
+            disabled={!robot}
+            onClick={stop}
+            className="sticky bottom-3 z-10 h-12 shrink-0 max-lg:fixed max-lg:inset-x-3 gap-3 rounded-xl text-base font-semibold"
+          >
+            Stop
+            <Kbd className="bg-white/20 text-white">Space</Kbd>
+          </Button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function Cameras({
+  feeds,
+  selected,
+  onSelect,
+  connected,
+  children,
+}: {
+  feeds: readonly Feed[];
+  selected: string | null;
+  onSelect: (name: string) => void;
+  connected: boolean;
+  /** The robot view when it shares the row below with the other cameras. */
+  children: ReactNode;
+}) {
+  const main = feeds.find(({ name }) => name === selected) ?? feeds[0];
+  return (
+    <section aria-label="Cameras" className="flex min-h-0 flex-col gap-3">
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-picture max-lg:h-[60vw] max-lg:flex-none">
+        {!connected ? (
+          <Empty title="No robot yet">
+            Start the RUA server, or point HEBBIAN_RUA_SERVER_URL at one and
+            restart Skyfall. This page connects by itself.
+          </Empty>
+        ) : main ? (
+          <>
+            <CameraView key={main.name} feed={main} />
+            <p className="absolute top-3 left-3 flex items-center gap-2 rounded-md bg-picture/85 px-2 py-1 font-medium text-picture-foreground">
+              {cameraTitle(main.name)}
+              {main.kind === "snapshots" && (
+                <Badge variant="secondary">Snapshots</Badge>
+              )}
+            </p>
+          </>
+        ) : (
+          <Empty title="No cameras yet">
+            Connect a camera to the RUA server and it shows up here, or add one
+            from LiveKit above.
+          </Empty>
+        )}
+      </div>
+      {connected && (children || feeds.length > 1) && (
+        <div
+          className={cn(
+            "flex min-w-0 gap-3",
+            children ? "h-[clamp(13rem,36vh,24rem)]" : "h-32",
+          )}
+        >
+          {children && <div className="min-w-0 flex-1">{children}</div>}
+          {feeds.length > 1 && (
+            // WHY: Every camera keeps its place and number. Swapping them around
+            // would make an agent look for them again after each switch.
+            <div
+              className={cn(
+                "grid grid-flow-col gap-3 overflow-x-auto p-0.5",
+                children && "grid-rows-2",
+              )}
+            >
+              {feeds.map((feed, index) => (
+                <button
+                  key={feed.name}
+                  type="button"
+                  aria-pressed={feed === main}
+                  onClick={() => onSelect(feed.name)}
+                  className="relative aspect-4/3 h-full min-h-0 overflow-hidden rounded-lg outline-2 outline-transparent focus-visible:outline-ring aria-pressed:outline-primary"
+                >
+                  <CameraView feed={feed} />
+                  <span className="absolute inset-x-1 bottom-1 flex items-center gap-1.5 rounded-sm bg-picture/85 px-1.5 py-0.5 text-xs font-medium text-picture-foreground">
+                    <Kbd>{index + 1}</Kbd>
+                    <span className="truncate">{cameraTitle(feed.name)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Empty({ title, children }: { title: string; children: string }) {
+  return (
+    <div className="grid h-full content-center justify-items-center gap-2 p-8 text-center text-picture-foreground">
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <p className="max-w-sm opacity-80">{children}</p>
+    </div>
+  );
+}
+
+function StepSize({
+  index,
+  onChange,
+}: {
+  index: number;
+  onChange: (index: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border bg-card p-2 pl-3">
+      <p className="flex shrink-0 items-center gap-1 font-medium">
+        <span className="mr-1">Step</span>
+        <Kbd>−</Kbd>
+        <Kbd>=</Kbd>
+      </p>
+      <Segments
+        label="Step size"
+        value={String(index)}
+        onChange={(value) => onChange(Number(value))}
+        options={STEP_SIZES.map(({ millimeters, degrees }, position) => ({
+          value: String(position),
+          label: (
+            <span className="grid py-0.5 leading-tight">
+              <span>{millimeters} mm</span>
+              <span className="text-xs font-normal">{degrees}°</span>
+            </span>
+          ),
+        }))}
+      />
+    </div>
+  );
+}

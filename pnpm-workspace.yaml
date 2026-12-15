@@ -1,0 +1,6 @@
+# Refuse npm releases younger than 3 days, except our own SDK.
+minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+  - hebbian-rua
+allowBuilds:
+  esbuild: true

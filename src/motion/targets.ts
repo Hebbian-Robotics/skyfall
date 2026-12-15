@@ -1,0 +1,125 @@
+import type { ArmState } from "hebbian-rua";
+import type { Grip, Move, StepSize, Turn } from "./actions.js";
+import { GRIP_STEP } from "./actions.js";
+import {
+  aboutAxis,
+  along,
+  type Quaternion,
+  radians,
+  rotate,
+  toVector,
+  UP,
+  type Vector,
+  wrapAngle,
+} from "./geometry.js";
+
+export interface Pose {
+  position: Vector;
+  quaternion: Quaternion;
+}
+
+/** A pose to ask the server about. Without a quaternion the solver picks one. */
+export interface Candidate {
+  position: Vector;
+  quaternion: Quaternion | null;
+}
+
+/** RUA's robot frame: +X forward, +Y left, +Z up. */
+export const DIRECTIONS: Record<Move, Vector> = {
+  forward: [1, 0, 0],
+  back: [-1, 0, 0],
+  left: [0, 1, 0],
+  right: [0, -1, 0],
+  up: [0, 0, 1],
+  down: [0, 0, -1],
+};
+
+/** An arm needs six joints to hold any heading at any position. */
+const FULL_POSE_JOINTS = 6;
+
+export function canYaw(arm: Pick<ArmState, "measured_joints">): boolean {
+  return arm.measured_joints.length >= FULL_POSE_JOINTS;
+}
+
+/** The vertical axis the arm swings around, or its base when unreported. */
+export function swingCenter(
+  arm: Pick<ArmState, "fixed_joint_origins" | "base_pose">,
+): Vector {
+  return toVector(
+    arm.fixed_joint_origins[0]?.origin_meters ??
+      arm.base_pose?.position_meters ?? [0, 0, 0],
+  );
+}
+
+function bearing(from: Vector, to: Vector): number {
+  return Math.atan2(to[1] - from[1], to[0] - from[0]);
+}
+
+/**
+ * Poses for one step, best first.
+ *
+ * WHY: With fewer than six joints the gripper's heading follows the arm as it
+ * swings, so holding the old heading is unreachable for any sideways step.
+ * Turning the heading by the same swing keeps the tilt and roll instead.
+ */
+export function moveCandidates(
+  arm: Pick<ArmState, "fixed_joint_origins" | "base_pose" | "measured_joints">,
+  from: Pose,
+  direction: Move,
+  step: StepSize,
+): Candidate[] {
+  const position = along(
+    from.position,
+    DIRECTIONS[direction],
+    step.millimeters / 1000,
+  );
+  const center = swingCenter(arm);
+  const swing = wrapAngle(
+    bearing(center, position) - bearing(center, from.position),
+  );
+  const following = rotate(aboutAxis(UP, swing), from.quaternion);
+  const candidates: Candidate[] = [
+    { position, quaternion: following },
+    { position, quaternion: null },
+  ];
+  return canYaw(arm)
+    ? [{ position, quaternion: from.quaternion }, ...candidates]
+    : candidates;
+}
+
+export function turnCandidate(
+  arm: Pick<ArmState, "fixed_joint_origins" | "base_pose">,
+  from: Pose,
+  approach: Vector,
+  direction: Turn,
+  step: StepSize,
+): Candidate {
+  const angle = radians(step.degrees);
+  const heading = bearing(swingCenter(arm), from.position);
+  // A positive turn about this axis lifts a gripper pointing down until it
+  // points away from the base.
+  const tiltAxis: Vector = [Math.sin(heading), -Math.cos(heading), 0];
+  const turns: Record<Turn, Quaternion> = {
+    "tilt up": aboutAxis(tiltAxis, angle),
+    "tilt down": aboutAxis(tiltAxis, -angle),
+    // Left and right as seen from behind the gripper, looking where it points.
+    "roll left": aboutAxis(approach, -angle),
+    "roll right": aboutAxis(approach, angle),
+    "yaw left": aboutAxis(UP, angle),
+    "yaw right": aboutAxis(UP, -angle),
+  };
+  return {
+    position: from.position,
+    quaternion: rotate(turns[direction], from.quaternion),
+  };
+}
+
+export function gripTarget(change: Grip, opening: number): number {
+  const target = {
+    close: 0,
+    narrower: opening - GRIP_STEP,
+    wider: opening + GRIP_STEP,
+    open: 1,
+  }[change];
+  return Math.min(1, Math.max(0, target));
+}

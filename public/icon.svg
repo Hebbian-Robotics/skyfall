@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Skyfall</title>
+  <rect width="32" height="32" rx="7" fill="#1b222c"/>
+  <path d="M9 7v11l5 5" fill="none" stroke="#6f8cff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23 7v11l-5 5" fill="none" stroke="#f0955a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
