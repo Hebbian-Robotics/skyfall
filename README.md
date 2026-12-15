@@ -66,12 +66,8 @@ they are live video. A camera that is not in the LiveKit room falls back to
 snapshots and is labelled that way. Each camera keeps its number, even after it
 stops sending.
 
-**Add camera** brings in more:
-
-- **Phone or laptop** creates an invite for RUA's camera page. The server needs a
-  `wss://` LiveKit address that the phone can reach.
-- **LiveKit room** watches another room. Paste its address and a token, or a viewer
-  link from [livekit-cameras](https://github.com/Hebbian-Robotics/livekit-cameras).
+**Add camera** invites a phone or laptop as another view. The server needs a
+`wss://` LiveKit address that the phone can reach.
 
 ## What keeps it safe
 

@@ -2,7 +2,7 @@ import { createRuaClient, type RobotState } from "hebbian-rua";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Pilot } from "../motion/pilot.js";
 import { createFeedback } from "./feedback.js";
-import { SERVER_URL } from "./server-url.js";
+import { SERVER_URL } from "./server.js";
 
 const client = createRuaClient(SERVER_URL);
 const feedback = createFeedback();

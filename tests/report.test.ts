@@ -9,7 +9,7 @@ const down = (run: Finished["run"]) =>
     step: { millimeters: 25, degrees: 10 },
     run,
     seconds: 0.7,
-    target: [0.2, 0, 0.075],
+    target: { position: [0.2, 0, 0.075], quaternion: [1, 0, 0, 0] },
     grip: null,
   });
 
@@ -47,6 +47,47 @@ test("a completed command in a job that failed is a problem", () => {
   expect(down(finishedRun({ stopped: "The arm did not settle" }))).toEqual({
     tone: "problem",
     text: "Down 25 mm did not finish. The arm did not settle.",
+  });
+});
+
+const tiltUp = (run: Finished["run"]) =>
+  reportFinished({
+    action: { kind: "turn", direction: "tilt up" },
+    step: { millimeters: 25, degrees: 10 },
+    run,
+    seconds: 0.7,
+    target: {
+      position: [0.2, 0, 0.125],
+      // 10 degrees about X.
+      quaternion: [Math.sin(Math.PI / 36), 0, 0, Math.cos(Math.PI / 36)],
+    },
+    grip: null,
+  });
+
+test("a turn is judged by its angle, not by where the gripper is", () => {
+  const turned = (angle: number) =>
+    finishedRun({
+      quaternion: [
+        Math.sin((angle * Math.PI) / 360),
+        0,
+        0,
+        Math.cos((angle * Math.PI) / 360),
+      ],
+    });
+  expect(tiltUp(turned(9))).toEqual({
+    tone: "done",
+    text: "Tilt up 10° done in 0.7 s. 1° off target.",
+  });
+  expect(tiltUp(turned(0))).toEqual({
+    tone: "problem",
+    text: "Tilt up 10° ended 10° from its target. Something may be in the way.",
+  });
+});
+
+test("a step another command took over is not called stopped", () => {
+  expect(down(finishedRun({ outcome: "superseded" }))).toEqual({
+    tone: "problem",
+    text: "Down 25 mm did not finish. Something else took over this arm.",
   });
 });
 

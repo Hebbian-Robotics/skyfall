@@ -15,7 +15,7 @@ import { along, radians, toVector, type Vector } from "../motion/geometry.js";
 import { moveKey, type Side } from "../motion/keys.js";
 import { DIRECTIONS, swingCenter } from "../motion/targets.js";
 import { armTitle } from "../robot/arms.js";
-import { SERVER_URL } from "../robot/server-url.js";
+import { SERVER_URL } from "../robot/server.js";
 
 const ACCENTS: Record<Side, string> = { left: "#2f55e0", right: "#b9540b" };
 const BODIES: Record<Side, number> = { left: 0x9fb0f2, right: 0xe9b48a };

@@ -15,7 +15,7 @@ type Submission = { onSubmission: (cancel: () => Promise<void>) => void };
 function fakeRobot(changes: Partial<ArmState> = {}) {
   const arm = armState(changes);
   const started: Started[] = [];
-  let reachable = true;
+  let refusal: { reason: string; detail: string } | null = null;
   let reporting = true;
   let delivered = Promise.resolve();
   let finish: (outcome?: string) => void = () => {};
@@ -29,8 +29,9 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     previewPoses: async ({ poses }: { poses: { id: string }[] }) => ({
       results: poses.map(({ id }) => ({
         id,
-        answer: reachable
-          ? {
+        answer: refusal
+          ? { status: "refused", ...refusal }
+          : {
               status: "answered",
               projection: {
                 outcome: {
@@ -44,8 +45,7 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
                   },
                 },
               },
-            }
-          : { status: "refused", detail: "Too far." },
+            },
       })),
     }),
     startJobExecution: async (
@@ -76,8 +76,8 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     cancel,
     waitForState,
     finish: (outcome?: string) => finish(outcome),
-    moveOutOfReach: () => {
-      reachable = false;
+    refuse: (reason: string, detail: string) => {
+      refusal = { reason, detail };
     },
     goQuiet: () => {
       reporting = false;
@@ -240,13 +240,27 @@ test("the arm takes steps again after a stop", async () => {
 });
 
 test("a step out of reach moves nothing and says why", async () => {
-  robot.moveOutOfReach();
+  robot.refuse("unreachable", "Too far.");
   await robot.pilot.press("left", UP, STEP);
   expect(robot.started).toHaveLength(0);
   expect(latest()).toMatchObject({
     tone: "problem",
     text: expect.stringMatching(/out of reach.*Too far/),
   });
+});
+
+test("an arm that is not ready is not called out of reach", async () => {
+  robot.refuse("arm_busy", "No fresh feedback from the arm");
+  await robot.pilot.press("left", UP, STEP);
+  expect(latest()?.text).toBe(
+    "Up 25 mm did not start. No fresh feedback from the arm",
+  );
+});
+
+test("a key on a faulted arm names the fault", async () => {
+  robot = fakeRobot({ mode: "faulted", fault: "Overheated." });
+  await robot.pilot.press("left", UP, STEP);
+  expect(latest()?.text).toMatch(/Overheated/);
 });
 
 test("an arm with its motors off does not move", async () => {

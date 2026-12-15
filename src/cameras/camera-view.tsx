@@ -1,7 +1,7 @@
 import { type TrackReference, VideoTrack } from "@livekit/components-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SERVER_URL } from "../robot/server-url.js";
+import { ruaHttp } from "../robot/server.js";
 import { cameraTitle, type Feed } from "./feed.js";
 
 /** RUA answers four camera requests at a time, shared by every camera. */
@@ -77,20 +77,10 @@ function Video({
  */
 function Snapshots({ name, onFrame }: { name: string; onFrame: () => void }) {
   const image = useRef<HTMLImageElement>(null);
-  const lastCapture = useRef<string | null>(null);
+  const lastCapture = useRef<bigint | null>(null);
   const { data: picture } = useQuery({
     queryKey: ["snapshot", name],
-    queryFn: async ({ signal }) => {
-      const response = await fetch(
-        `${SERVER_URL}/cameras/${encodeURIComponent(name)}`,
-        { cache: "no-store", signal },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return {
-        blob: await response.blob(),
-        capturedAt: response.headers.get("x-captured-at-unix-ns"),
-      };
-    },
+    queryFn: () => ruaHttp.cameraJpeg(name),
     retry: false,
     structuralSharing: false,
     refetchInterval: SNAPSHOT_MILLISECONDS,
@@ -99,9 +89,11 @@ function Snapshots({ name, onFrame }: { name: string; onFrame: () => void }) {
   });
   useEffect(() => {
     if (!picture || !image.current) return;
-    const url = URL.createObjectURL(picture.blob);
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array(picture.jpeg)], { type: "image/jpeg" }),
+    );
     image.current.src = url;
-    const { capturedAt } = picture;
+    const capturedAt = picture.capturedAtUnixNanoseconds;
     if (capturedAt === null || capturedAt !== lastCapture.current) onFrame();
     lastCapture.current = capturedAt;
     return () => URL.revokeObjectURL(url);

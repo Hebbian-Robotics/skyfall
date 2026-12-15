@@ -1,12 +1,20 @@
 import {
+  type AchievedSchemaType,
   commandPlan,
   commandResult,
   type JobRun,
   jobOutcome,
 } from "hebbian-rua";
 import { type Action, actionName, type StepSize } from "./actions.js";
-import { distance, toVector, type Vector } from "./geometry.js";
+import {
+  angleBetween,
+  degrees,
+  distance,
+  toQuaternion,
+  toVector,
+} from "./geometry.js";
 import { readableDetail } from "./readable-detail.js";
+import type { Pose } from "./targets.js";
 
 /** One line about the last press, written to be read from a video frame. */
 export interface Report {
@@ -34,6 +42,8 @@ function sentence(text: string): string {
 
 /** A move that ends this far from its target did not get there. */
 export const MISSED_METERS = 0.015;
+/** The same for a turn. */
+const MISSED_RADIANS = 0.1;
 /** How far the jaws can end from their target and still count as there. */
 const GRIP_TOLERANCE = 0.06;
 
@@ -86,9 +96,38 @@ export interface Finished {
   step: StepSize;
   run: JobRun;
   seconds: number;
-  /** Where the move was meant to end, for moves and turns. */
-  target: Vector | null;
+  /** Where the gripper was meant to end, for moves and turns. */
+  target: Pose | null;
   grip: GripResult | null;
+}
+
+/**
+ * How far the gripper ended from where it was sent.
+ *
+ * WHY: A turn keeps the gripper in its place, so its distance says nothing about
+ * whether it turned. The server's own errors are no help either: after a
+ * shortened step they compare with the nearer target the server chose.
+ */
+function missedBy(
+  action: Action,
+  target: Pose,
+  achieved: AchievedSchemaType | null | undefined,
+): { text: string; far: boolean } | null {
+  if (!achieved?.position || !achieved.quaternion) return null;
+  const meters = distance(toVector(achieved.position), target.position);
+  const radians = angleBetween(
+    toQuaternion(achieved.quaternion),
+    target.quaternion,
+  );
+  if (action.kind === "turn" && meters <= MISSED_METERS)
+    return {
+      text: `${Math.round(degrees(radians))}°`,
+      far: radians > MISSED_RADIANS,
+    };
+  return {
+    text: `${Math.round(meters * 1000)} mm`,
+    far: meters > MISSED_METERS,
+  };
 }
 
 export function reportFinished(finished: Finished): Report {
@@ -99,10 +138,8 @@ export function reportFinished(finished: Finished): Report {
   const result = commandResult(record);
   const completion =
     record?.phase.kind === "finished" ? record.phase : undefined;
-  const achieved = completion?.achieved?.position;
-  const miss = achieved && target ? distance(toVector(achieved), target) : null;
-  const missText =
-    miss === null ? "" : ` ${Math.round(miss * 1000)} mm from its target`;
+  const miss = target && missedBy(action, target, completion?.achieved);
+  const missText = miss ? ` ${miss.text} from its target` : "";
   const problem = (text: string, detail = ""): Report => ({
     tone: "problem",
     text: [`${name} ${text}.`, sentence(readableDetail(detail))]
@@ -130,19 +167,20 @@ export function reportFinished(finished: Finished): Report {
           grip,
           completion?.completion.gripper?.kind ?? null,
         );
-      if (miss !== null && miss > MISSED_METERS)
+      if (miss?.far)
         return problem(`ended${missText}`, "Something may be in the way");
       return {
         tone: "done",
-        text: `${name} done in ${time}.${miss === null ? "" : ` ${Math.round(miss * 1000)} mm off target.`}`,
+        text: `${name} done in ${time}.${miss ? ` ${miss.text} off target.` : ""}`,
       };
     }
     case "stopped_short":
       if (grip) return reportGrip(name, "", grip, "stopped_short");
       return problem(`stopped${missText}`, "Something may be in the way");
     case "stopped":
-    case "superseded":
       return { tone: "note", text: "Stopped." };
+    case "superseded":
+      return problem("did not finish", "Something else took over this arm");
   }
   return problem(
     "did not finish",

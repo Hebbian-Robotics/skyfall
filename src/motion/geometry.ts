@@ -52,3 +52,7 @@ export function wrapAngle(radians: number): number {
 
 export const degrees = MathUtils.radToDeg;
 export const radians = MathUtils.degToRad;
+
+export function angleBetween(a: Quaternion, b: Quaternion): number {
+  return new ThreeQuaternion(...a).angleTo(new ThreeQuaternion(...b));
+}

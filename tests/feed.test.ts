@@ -6,8 +6,6 @@ import {
   type Feed,
   fillPlaces,
   firstChoice,
-  readRoomGrant,
-  readViewerLink,
 } from "../src/cameras/feed.js";
 
 const snapshots = (name: string): Feed => ({ kind: "snapshots", name });
@@ -34,38 +32,6 @@ test("a wrist camera comes first only when it is alone", () => {
 
 test("names cameras in plain words", () => {
   expect(cameraTitle("phone_over_head")).toBe("Over head");
-});
-
-test("joins a room from an address and token", () => {
-  expect(readRoomGrant(" wss://lab.livekit.cloud ", " abc ")).toEqual({
-    server_url: "wss://lab.livekit.cloud/",
-    token: "abc",
-  });
-});
-
-test("takes a livekit-cameras viewer link apart", () => {
-  const link = `https://cameras.example/#url=${encodeURIComponent("wss://lab.livekit.cloud")}&token=abc&view=room`;
-  expect(readViewerLink(link)).toEqual({
-    server_url: "wss://lab.livekit.cloud",
-    token: "abc",
-  });
-  expect(readViewerLink("wss://lab.livekit.cloud")).toBeNull();
-  expect(readViewerLink("wss://la")).toBeNull();
-});
-
-test("a server on this computer may be unencrypted", () => {
-  expect(readRoomGrant("ws://127.0.0.1:7880", "abc").server_url).toBe(
-    "ws://127.0.0.1:7880/",
-  );
-});
-
-test.each([
-  ["https://lab.livekit.cloud", "abc", /wss/],
-  ["ws://lab.livekit.cloud", "abc", /wss/],
-  ["wss://lab.livekit.cloud", " ", /token/],
-  ["lab", "abc", /URL/],
-])("refuses %s with token %j", (address, token, problem) => {
-  expect(() => readRoomGrant(address, token)).toThrow(problem);
 });
 
 test("cameras keep their number when one drops out or joins", () => {

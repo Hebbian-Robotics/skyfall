@@ -1,12 +1,11 @@
-import { LiveKitRoom, useTracks } from "@livekit/components-react";
-import { useQuery } from "@tanstack/react-query";
 import {
-  cameraListingSchema,
-  RuaHttpError,
-  roomAccessSchema,
-  ruaRequest,
-} from "hebbian-rua";
-import { DisconnectReason, Track } from "livekit-client";
+  LiveKitRoom,
+  useConnectionState,
+  useTracks,
+} from "@livekit/components-react";
+import { useQuery } from "@tanstack/react-query";
+import { RuaHttpError, roomAccessSchema, ruaRequest } from "hebbian-rua";
+import { ConnectionState, DisconnectReason, Track } from "livekit-client";
 import {
   createContext,
   type ReactNode,
@@ -17,39 +16,22 @@ import {
   useRef,
   useState,
 } from "react";
-import { SERVER_URL } from "../robot/server-url.js";
-import {
-  addPlaces,
-  arrangeFeeds,
-  type Feed,
-  fillPlaces,
-  type RoomGrant,
-} from "./feed.js";
+import { ruaHttp, SERVER_URL } from "../robot/server.js";
+import { addPlaces, arrangeFeeds, type Feed, fillPlaces } from "./feed.js";
 
 const RETRY_MILLISECONDS = 2_000;
 const LIST_MILLISECONDS = 5_000;
 /** How often to ask whether a server without LiveKit has gained it. */
 const RECHECK_MILLISECONDS = 15_000;
-/** The group of cameras from a room added on this page. */
-const ADDED = "added";
 const ROOM_OPTIONS = { adaptiveStream: true };
 /** RUA publishes webcams, and other publishers may not label their source. */
 const SOURCES = [Track.Source.Camera, Track.Source.Unknown];
-
-type AddedRoom =
-  | { status: "none" }
-  | { status: "joining" | "joined"; grant: RoomGrant }
-  | { status: "failed"; reason: string };
 
 interface Cameras {
   /** In a fixed order. A camera that stops sending keeps its place. */
   feeds: readonly Feed[];
   /** False when the RUA server runs without LiveKit. Null until it answers. */
   serverHasLiveKit: boolean | null;
-  /** A LiveKit room added on this page, next to the robot's own. */
-  addedRoom: AddedRoom;
-  addRoom: (grant: RoomGrant) => void;
-  removeRoom: () => void;
 }
 
 const CamerasContext = createContext<Cameras | null>(null);
@@ -75,7 +57,6 @@ async function robotRooms() {
 export function CameraProvider({ children }: { children: ReactNode }) {
   const [groups, setGroups] = useState<Record<string, readonly Feed[]>>({});
   const [places, setPlaces] = useState<readonly string[]>([]);
-  const [addedRoom, setAddedRoom] = useState<AddedRoom>({ status: "none" });
   const access = useQuery({
     queryKey: ["robot rooms"],
     queryFn: robotRooms,
@@ -89,10 +70,7 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   });
   const listing = useQuery({
     queryKey: ["cameras"],
-    queryFn: async () =>
-      cameraListingSchema
-        .array()
-        .parse(await ruaRequest(`${SERVER_URL}/cameras`)),
+    queryFn: () => ruaHttp.cameraNames(),
     refetchInterval: LIST_MILLISECONDS,
     refetchIntervalInBackground: true,
   });
@@ -100,20 +78,11 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   const publish = useCallback((group: string, feeds: readonly Feed[]) => {
     setGroups((previous) => ({ ...previous, [group]: feeds }));
   }, []);
-  const addRoom = useCallback(
-    (grant: RoomGrant) => setAddedRoom({ status: "joining", grant }),
-    [],
-  );
-  const removeRoom = useCallback(() => {
-    setAddedRoom({ status: "none" });
-    setGroups((previous) => ({ ...previous, [ADDED]: [] }));
-    setPlaces([]);
-  }, []);
 
   // A dropped room needs a new token, so ask for access again.
   const refetchAccess = access.refetch;
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const onRobotRoomLost = useCallback(() => {
+  const onRoomLost = useCallback(() => {
     clearTimeout(retry.current);
     retry.current = setTimeout(() => void refetchAccess(), RETRY_MILLISECONDS);
   }, [refetchAccess]);
@@ -125,9 +94,10 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   const sending = useMemo(() => {
     // Some cameras never reach the room, such as a simulator's. Video comes
     // first, so a snapshot feed gives way once its camera is in the room.
-    const snapshots: Feed[] = (listing.data ?? [])
-      .filter(({ available }) => available)
-      .map(({ name }) => ({ kind: "snapshots", name }));
+    const snapshots: Feed[] = (listing.data ?? []).map((name) => ({
+      kind: "snapshots",
+      name,
+    }));
     return arrangeFeeds([...Object.values(groups), snapshots]);
   }, [groups, listing.data]);
   const placed = addPlaces(places, sending);
@@ -137,11 +107,8 @@ export function CameraProvider({ children }: { children: ReactNode }) {
     () => ({
       feeds: fillPlaces(placed, sending),
       serverHasLiveKit: access.data === undefined ? null : access.data !== null,
-      addedRoom,
-      addRoom,
-      removeRoom,
     }),
-    [placed, sending, access.data, addedRoom, addRoom, removeRoom],
+    [placed, sending, access.data],
   );
 
   return (
@@ -154,7 +121,7 @@ export function CameraProvider({ children }: { children: ReactNode }) {
           grant={access.data}
           accepts={(name) => !sharedNames.has(name)}
           onFeeds={publish}
-          onLost={onRobotRoomLost}
+          onLost={onRoomLost}
         />
       )}
       {shared.map((camera) => (
@@ -164,21 +131,9 @@ export function CameraProvider({ children }: { children: ReactNode }) {
           grant={camera}
           accepts={(name) => name === camera.name}
           onFeeds={publish}
-          onLost={onRobotRoomLost}
+          onLost={onRoomLost}
         />
       ))}
-      {(addedRoom.status === "joining" || addedRoom.status === "joined") && (
-        <WatchedRoom
-          key={addedRoom.grant.token}
-          group={ADDED}
-          grant={addedRoom.grant}
-          onFeeds={publish}
-          onJoined={() =>
-            setAddedRoom({ status: "joined", grant: addedRoom.grant })
-          }
-          onLost={(reason) => setAddedRoom({ status: "failed", reason })}
-        />
-      )}
     </CamerasContext>
   );
 }
@@ -189,15 +144,13 @@ function WatchedRoom({
   grant,
   accepts,
   onFeeds,
-  onJoined,
   onLost,
 }: {
   group: string;
-  grant: RoomGrant;
-  accepts?: (name: string) => boolean;
+  grant: { server_url: string; token: string };
+  accepts: (name: string) => boolean;
   onFeeds: (group: string, feeds: readonly Feed[]) => void;
-  onJoined?: () => void;
-  onLost: (reason: string) => void;
+  onLost: () => void;
 }) {
   return (
     <LiveKitRoom
@@ -205,11 +158,9 @@ function WatchedRoom({
       serverUrl={grant.server_url}
       token={grant.token}
       options={ROOM_OPTIONS}
-      onConnected={onJoined}
-      onError={({ message }) => onLost(message)}
+      onError={onLost}
       onDisconnected={(reason) => {
-        if (reason !== DisconnectReason.CLIENT_INITIATED)
-          onLost("The room disconnected.");
+        if (reason !== DisconnectReason.CLIENT_INITIATED) onLost();
       }}
     >
       <RoomFeeds group={group} accepts={accepts} onFeeds={onFeeds} />
@@ -220,20 +171,23 @@ function WatchedRoom({
 /** Each participant is one camera, named by its identity, as RUA does it. */
 function RoomFeeds({
   group,
-  accepts = () => true,
+  accepts,
   onFeeds,
 }: {
   group: string;
-  accepts?: (name: string) => boolean;
+  accepts: (name: string) => boolean;
   onFeeds: (group: string, feeds: readonly Feed[]) => void;
 }) {
   const tracks = useTracks(SOURCES, { onlySubscribed: true });
+  // WHY: LiveKit keeps its tracks, with a frozen picture, after it loses the
+  // server. Without them the page shows snapshots until it is back.
+  const connected = useConnectionState() === ConnectionState.Connected;
   const acceptsName = useRef(accepts);
   acceptsName.current = accepts;
   useEffect(() => {
     onFeeds(
       group,
-      tracks
+      (connected ? tracks : [])
         .filter(({ publication }) => publication.kind === Track.Kind.Video)
         .map((track) => ({
           kind: "video" as const,
@@ -242,7 +196,7 @@ function RoomFeeds({
         }))
         .filter(({ name }) => acceptsName.current(name)),
     );
-  }, [tracks, group, onFeeds]);
+  }, [tracks, connected, group, onFeeds]);
   useEffect(() => () => onFeeds(group, []), [group, onFeeds]);
   return null;
 }

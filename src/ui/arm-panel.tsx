@@ -125,7 +125,12 @@ export function ArmPanel({
             aria-label={`Arm on the ${side} keys`}
             value={arm.arm}
             disabled={moving}
-            onChange={(event) => onChoose(event.currentTarget.value)}
+            onChange={(event) => {
+              onChoose(event.currentTarget.value);
+              // ROBOT-SAFETY: A focused list takes Space for itself, and Space
+              // must stop the arms.
+              event.currentTarget.blur();
+            }}
           >
             {choices.map((name) => (
               <NativeSelectOption key={name} value={name}>

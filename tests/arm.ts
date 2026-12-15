@@ -32,12 +32,14 @@ export function armState(changes: Partial<ArmState> = {}): ArmState {
 export function finishedRun({
   outcome = "completed",
   position = [0.2, 0, 0.125],
+  quaternion = [1, 0, 0, 0],
   command = { kind: "move" },
   gripper = null,
   stopped = null,
 }: {
   outcome?: string;
   position?: number[];
+  quaternion?: number[];
   command?: object;
   gripper?: object | null;
   stopped?: string | null;
@@ -59,7 +61,7 @@ export function finishedRun({
             phase: {
               kind: "finished",
               completion: { outcome, detail: null, gripper },
-              achieved: { position },
+              achieved: { position, quaternion },
             },
           },
         },

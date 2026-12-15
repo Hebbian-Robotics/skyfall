@@ -1,11 +1,11 @@
 import type { ArmState, Job, RuaClient } from "hebbian-rua";
 import { CommandRefusedError, newOperationId } from "hebbian-rua";
-import { hasTorque } from "../robot/arms.js";
+import { armProblem, hasTorque } from "../robot/arms.js";
 import { type Action, actionName, type StepSize } from "./actions.js";
 import {
+  angleBetween,
   degrees,
   distance,
-  type Quaternion,
   toQuaternion,
   toVector,
   type Vector,
@@ -74,12 +74,10 @@ const NOTICEABLE_RADIANS = 0.09;
 const CLOSE_ENOUGH_METERS = 0.003;
 const CLOSE_ENOUGH_RADIANS = 0.05;
 
-class Blocked extends Error {}
+/** Refusals another direction or a smaller step can get around. */
+const REACH_REFUSALS = ["unreachable", "invalid_target"];
 
-function angleBetween(a: Quaternion, b: Quaternion): number {
-  const dot = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
-  return 2 * Math.acos(Math.min(1, dot));
-}
+class Blocked extends Error {}
 
 /** The server explains where a move would end. This step does not run at all. */
 function shortfall(
@@ -213,6 +211,8 @@ export class Pilot {
   ): Promise<Report> {
     const arm = this.#arm(name);
     if (!arm) throw new Blocked("This arm is not connected.");
+    const problem = armProblem(arm);
+    if (problem) throw new Blocked(readableDetail(problem));
     if (arm.mode === "moving")
       throw new Blocked("Something else is moving this arm. Wait for it.");
     if (arm.mode !== "holding")
@@ -251,7 +251,7 @@ export class Pilot {
       step,
       run,
       seconds: (performance.now() - started) / 1000,
-      target: pose?.position ?? null,
+      target: pose,
       grip:
         opening === null
           ? null
@@ -392,6 +392,12 @@ export class Pilot {
       const answer = results.find(({ id }) => id === ids[index])?.answer;
       if (!answer) continue;
       if (answer.status === "refused") {
+        // WHY: Any other refusal is about the arm, not the place. Calling it
+        // out of reach would make an agent try other directions.
+        if (!REACH_REFUSALS.includes(answer.reason))
+          throw new Blocked(
+            `${describeAction(action, step)} did not start. ${readableDetail(answer.detail)}`,
+          );
         reason = answer.detail;
         continue;
       }
