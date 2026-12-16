@@ -1,15 +1,8 @@
 import type { ArmState, Job, JobRun, RuaClient } from "hebbian-rua";
-import { CommandRefusedError, newOperationId } from "hebbian-rua";
+import { CommandRefusedError } from "hebbian-rua";
 import { armProblem, hasTorque } from "../robot/arms.js";
 import { type Action, actionName, type StepSize } from "./actions.js";
-import {
-  angleBetween,
-  degrees,
-  distance,
-  toQuaternion,
-  toVector,
-  type Vector,
-} from "./geometry.js";
+import { angleBetween, distance, toQuaternion, toVector } from "./geometry.js";
 import { readableDetail } from "./readable-detail.js";
 import {
   describeAction,
@@ -17,22 +10,11 @@ import {
   type Report,
   reportFinished,
 } from "./report.js";
-import {
-  type Candidate,
-  gripTarget,
-  moveCandidates,
-  type Pose,
-  turnCandidate,
-} from "./targets.js";
+import { gripTarget, moveTarget, type Pose, turnTarget } from "./targets.js";
 
 export type PilotClient = Pick<
   RuaClient,
-  | "arm"
-  | "onJobRun"
-  | "getState"
-  | "previewPoses"
-  | "startJobExecution"
-  | "waitForState"
+  "arm" | "onJobRun" | "getState" | "startJobExecution" | "waitForState"
 >;
 
 /**
@@ -71,33 +53,7 @@ const STOP_TIMEOUT_MILLISECONDS = 2_000;
 /** Past these the arm was moved or pushed, so steps start from where it is. */
 const REBASE_METERS = MISSED_METERS;
 const REBASE_RADIANS = 0.2;
-/** A solver-chosen heading may change the wrist by at most this much. */
-const SURPRISE_RADIANS = 0.5;
-/** A heading change worth telling the agent about. */
-const NOTICEABLE_RADIANS = 0.09;
-/** A solution this close is as good as the arm's own accuracy. */
-const CLOSE_ENOUGH_METERS = 0.003;
-const CLOSE_ENOUGH_RADIANS = 0.05;
-
-/** Refusals another direction or a smaller step can get around. */
-const REACH_REFUSALS = ["unreachable", "invalid_target"];
-
 class Blocked extends Error {}
-
-/** The server explains where a move would end. This step does not run at all. */
-function shortfall(
-  reason: string | null | undefined,
-  meters: number,
-  radians: number,
-): string {
-  if (reason && !reason.startsWith("Not reachable exactly")) return reason;
-  const cause = reason?.includes("joint stops at its limit")
-    ? "A joint is at its limit. "
-    : "";
-  return meters > CLOSE_ENOUGH_METERS
-    ? `${cause}The closest it gets is ${Math.round(meters * 1000)} mm away.`
-    : `${cause}The closest it gets is ${Math.round(degrees(radians))}° off.`;
-}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -233,17 +189,32 @@ export class Pilot {
     let command: ArmAction;
     let pose: Pose | null = null;
     let opening: number | null = null;
-    let turned: number | null = null;
+
     if (action.kind === "grip") {
       if (arm.gripper_opening === null)
         throw new Blocked("This arm does not report a gripper.");
       opening = gripTarget(action.change, arm.gripper_opening);
       command = { kind: "gripper", gripper_opening: opening };
     } else {
-      const solved = await this.#solve(arm, action, step, interrupt);
-      pose = solved.pose;
-      turned = solved.turned;
-      command = { kind: "move", goal: solved.goal };
+      const from = this.#start(arm);
+      pose =
+        action.kind === "move"
+          ? moveTarget(arm, from, action.direction, step)
+          : turnTarget(
+              arm,
+              from,
+              toVector(arm.tool?.orientation.approach ?? [0, 0, -1]),
+              action.direction,
+              step,
+            );
+      command = {
+        kind: "move",
+        goal: {
+          kind: "pose",
+          position: pose.position,
+          orientation: { kind: "quaternion", quaternion: pose.quaternion },
+        },
+      };
     }
 
     const run = await this.#run(name, command, {
@@ -272,11 +243,6 @@ export class Pilot {
       if (report.tone === "done") this.#intended.set(name, pose);
       else this.#intended.delete(name);
     }
-    if (turned !== null && report.tone === "done")
-      return {
-        ...report,
-        text: `${report.text} The gripper turned ${turned}° to get there.`,
-      };
     return report;
   }
 
@@ -339,14 +305,9 @@ export class Pilot {
           terminal,
           job.wait({ signal: AbortSignal.any([interrupt, completion.signal]) }),
         ]);
-        const current = this.#arm(name);
-        if (
-          command.kind === "rehome" ||
-          !current ||
-          current.revision === revision ||
-          current.mode === "moving"
-        )
-          await this.#settled(name);
+        // Pose outcomes already include the achieved position. Grip reports
+        // need measured opening and power-off needs confirmation of rest.
+        if (command.kind !== "move") await this.#settled(name);
         return run;
       } finally {
         unsubscribe();
@@ -386,100 +347,6 @@ export class Pilot {
       distance(intended.position, measured.position) < REBASE_METERS &&
       angleBetween(intended.quaternion, measured.quaternion) < REBASE_RADIANS;
     return stillThere ? intended : measured;
-  }
-
-  async #solve(
-    arm: ArmState,
-    action: Exclude<Action, { kind: "grip" }>,
-    step: StepSize,
-    interrupt: AbortSignal,
-  ) {
-    const from = this.#start(arm);
-    const candidates: Candidate[] =
-      action.kind === "move"
-        ? moveCandidates(arm, from, action.direction, step)
-        : [
-            turnCandidate(
-              arm,
-              from,
-              toVector(arm.tool?.orientation.approach ?? [0, 0, -1]),
-              action.direction,
-              step,
-            ),
-          ];
-    const ids = candidates.map(() => newOperationId());
-    const { results } = await this.#client.previewPoses(
-      {
-        arm: arm.arm,
-        poses: candidates.map(({ position, quaternion }, index) => ({
-          id: ids[index] ?? newOperationId(),
-          label: null,
-          pose: {
-            position,
-            orientation: quaternion && { kind: "quaternion", quaternion },
-          },
-        })),
-      },
-      interrupt,
-    );
-
-    let reason = "The arm cannot reach that far.";
-    for (const [index, candidate] of candidates.entries()) {
-      const answer = results.find(({ id }) => id === ids[index])?.answer;
-      if (!answer) continue;
-      if (answer.status === "refused") {
-        // WHY: Any other refusal is about the arm, not the place. Calling it
-        // out of reach would make an agent try other directions.
-        if (!REACH_REFUSALS.includes(answer.reason))
-          throw new Blocked(
-            `${describeAction(action, step)} did not start. ${readableDetail(answer.detail)}`,
-          );
-        reason = answer.detail;
-        continue;
-      }
-      const { outcome } = answer.projection;
-      if (outcome.kind === "unavailable") {
-        reason = outcome.reason;
-        continue;
-      }
-      const miss = outcome.pose.position_error_meters;
-      const turned = outcome.pose.orientation_error_radians ?? 0;
-      if (
-        !outcome.within_tolerance &&
-        (miss > CLOSE_ENOUGH_METERS || turned > CLOSE_ENOUGH_RADIANS)
-      ) {
-        reason = shortfall(outcome.reason, miss, turned);
-        continue;
-      }
-      const quaternion = toQuaternion(outcome.pose.quaternion);
-      const expected = candidates[0]?.quaternion ?? from.quaternion;
-      const swing = angleBetween(quaternion, expected);
-      if (candidate.quaternion === null && swing > SURPRISE_RADIANS) {
-        reason = `The gripper would have to turn ${Math.round(degrees(swing))}° to get there.`;
-        continue;
-      }
-      const position: Vector = candidate.position;
-      return {
-        pose: { position, quaternion },
-        turned:
-          candidate.quaternion === null && swing > NOTICEABLE_RADIANS
-            ? Math.round(degrees(swing))
-            : null,
-        // WHY: A planned arm runs the joints the preview checked. A learned
-        // policy takes the pose, since its preview is only a rehearsal.
-        goal:
-          arm.controller === "ik"
-            ? { kind: "joints" as const, joints: outcome.pose.joints }
-            : {
-                kind: "pose" as const,
-                position,
-                orientation: { kind: "quaternion" as const, quaternion },
-              },
-      };
-    }
-    throw new Blocked(
-      `${describeAction(action, step)} is out of reach. ${readableDetail(reason)}`,
-    );
   }
 
   /** Stops every arm, and whatever was about to start. */

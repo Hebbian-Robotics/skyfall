@@ -124,7 +124,6 @@ export function createRelay({
     return forward(context);
   });
   relay.post("/rua/operations/:id/completion", forward);
-  relay.post("/rua/pose_previews", forward);
   relay.post("/rua/job-runs", forward);
   relay.get("/rua/job-runs/:id/completion", forward);
   relay.post("/rua/job-runs/:id/cancel", forward);

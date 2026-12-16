@@ -18,12 +18,6 @@ export interface Pose {
   quaternion: Quaternion;
 }
 
-/** A pose to ask the server about. Without a quaternion the solver picks one. */
-export interface Candidate {
-  position: Vector;
-  quaternion: Quaternion | null;
-}
-
 /** RUA's robot frame: +X forward, +Y left, +Z up. */
 export const DIRECTIONS: Record<Move, Vector> = {
   forward: [1, 0, 0],
@@ -56,18 +50,18 @@ function bearing(from: Vector, to: Vector): number {
 }
 
 /**
- * Poses for one step, best first.
+ * The target of one step.
  *
  * WHY: With fewer than six joints the gripper's heading follows the arm as it
  * swings, so holding the old heading is unreachable for any sideways step.
  * Turning the heading by the same swing keeps the tilt and roll instead.
  */
-export function moveCandidates(
+export function moveTarget(
   arm: Pick<ArmState, "fixed_joint_origins" | "base_pose" | "measured_joints">,
   from: Pose,
   direction: Move,
   step: StepSize,
-): Candidate[] {
+): Pose {
   const position = along(
     from.position,
     DIRECTIONS[direction],
@@ -78,22 +72,16 @@ export function moveCandidates(
     bearing(center, position) - bearing(center, from.position),
   );
   const following = rotate(aboutAxis(UP, swing), from.quaternion);
-  const candidates: Candidate[] = [
-    { position, quaternion: following },
-    { position, quaternion: null },
-  ];
-  return canYaw(arm)
-    ? [{ position, quaternion: from.quaternion }, ...candidates]
-    : candidates;
+  return { position, quaternion: canYaw(arm) ? from.quaternion : following };
 }
 
-export function turnCandidate(
+export function turnTarget(
   arm: Pick<ArmState, "fixed_joint_origins" | "base_pose">,
   from: Pose,
   approach: Vector,
   direction: Turn,
   step: StepSize,
-): Candidate {
+): Pose {
   const angle = radians(step.degrees);
   const heading = bearing(swingCenter(arm), from.position);
   // A positive turn about this axis lifts a gripper pointing down until it

@@ -91,7 +91,7 @@ stops sending.
 ## What keeps it safe
 
 - One press is one step of at most 100 mm or 45°. Holding a key does nothing more.
-- RUA checks each step first. One that is out of reach does not start.
+- Each press sends one target directly. RUA can move partway toward an unreachable target. Check the video and step result before pressing again. Rehome returns to rest with motors on.
 - Presses during a step are dropped, not saved up, so none of them runs later on
   a picture that has changed.
 - Stop cancels the step in progress, or one still on its way to RUA. It is always

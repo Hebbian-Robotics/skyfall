@@ -4,9 +4,9 @@ import { aboutAxis, rotate, toVector, UP } from "../src/motion/geometry.js";
 import { directionKeys, gripKeys } from "../src/motion/keys.js";
 import {
   gripTarget,
-  moveCandidates,
+  moveTarget,
   type Pose,
-  turnCandidate,
+  turnTarget,
 } from "../src/motion/targets.js";
 import { chooseArms } from "../src/robot/arms.js";
 import { armState } from "./arm.js";
@@ -25,27 +25,27 @@ describe("moving", () => {
     ["up", [0.2, 0, 0.2]],
     ["down", [0.2, 0, 0]],
   ] as const)("%s follows the robot's own directions", (move, position) => {
-    const [best] = moveCandidates(armState(), from, move, STEP);
-    expect(rounded(best?.position)).toEqual(position);
+    const best = moveTarget(armState(), from, move, STEP);
+    expect(rounded(best.position)).toEqual(position);
   });
 
   test("a sideways step turns the gripper with the swinging arm", () => {
-    const [best] = moveCandidates(armState(), from, "left", STEP);
+    const best = moveTarget(armState(), from, "left", STEP);
     const swing = Math.atan2(0.1, 0.2);
-    expect(rounded(best?.quaternion)).toEqual(
+    expect(rounded(best.quaternion)).toEqual(
       rounded(rotate(aboutAxis(UP, swing), from.quaternion)),
     );
   });
 
   test("an arm with six joints first tries to keep its heading", () => {
     const arm = armState({ measured_joints: [0, 0, 0, 0, 0, 0] });
-    const [best] = moveCandidates(arm, from, "left", STEP);
-    expect(best?.quaternion).toEqual(from.quaternion);
+    const best = moveTarget(arm, from, "left", STEP);
+    expect(best.quaternion).toEqual(from.quaternion);
   });
 });
 
 test("tilting a gripper that points down up makes it point away", () => {
-  const { quaternion } = turnCandidate(
+  const { quaternion } = turnTarget(
     armState(),
     from,
     [0, 0, -1],

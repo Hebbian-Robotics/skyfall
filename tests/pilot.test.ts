@@ -31,34 +31,13 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     getState: () => ({ arms: [arm] }) as unknown as RobotState,
     waitForState,
     arm: () => ({ stop }),
-    previewPoses: async ({ poses }: { poses: { id: string }[] }) => ({
-      results: poses.map(({ id }) => ({
-        id,
-        answer: refusal
-          ? { status: "refused", ...refusal }
-          : {
-              status: "answered",
-              projection: {
-                outcome: {
-                  kind: "solved",
-                  within_tolerance: true,
-                  pose: {
-                    joints: [1, 2, 3, 4, 5],
-                    quaternion: [1, 0, 0, 0],
-                    position_error_meters: 0,
-                    orientation_error_radians: 0,
-                  },
-                },
-              },
-            },
-      })),
-    }),
     startJobExecution: async (
       job: unknown,
       _purpose: string,
       _cameras: undefined,
       options: Submission,
     ) => {
+      if (refusal) throw new Error(refusal.detail);
       let canceled = false;
       const ended = new Promise((resolve) => {
         finish = (outcome = "completed") => resolve(finishedRun({ outcome }));
@@ -111,7 +90,7 @@ beforeEach(() => {
   robot = fakeRobot();
 });
 
-test("runs the joints the preview checked", async () => {
+test("submits the requested pose directly", async () => {
   const press = robot.pilot.press("left", UP, STEP);
   await running();
   expect(robot.started[0]).toMatchObject({
@@ -121,7 +100,11 @@ test("runs the joints the preview checked", async () => {
           arms: {
             left: {
               kind: "move",
-              goal: { kind: "joints", joints: [1, 2, 3, 4, 5] },
+              goal: {
+                kind: "pose",
+                position: [0.2, 0, 0.125],
+                orientation: { kind: "quaternion", quaternion: [1, 0, 0, 0] },
+              },
             },
           },
         },
@@ -166,15 +149,7 @@ test("stop reaches the arm and cancels the running step", async () => {
   expect(left()).toMatchObject({ busy: null, reports: [{ text: "Stopped." }] });
 });
 
-test("a stop while the step is still being checked keeps it from starting", async () => {
-  const press = robot.pilot.press("left", UP, STEP);
-  await robot.pilot.stop(["left"]);
-  await press;
-  expect(robot.started).toHaveLength(0);
-  expect(left()?.reports.map(({ text }) => text)).toEqual(["Stopped."]);
-});
-
-test("a stop while the step is on its way keeps it from starting", async () => {
+test("stop cancels a step in flight", async () => {
   const deliver = robot.delayDelivery();
   const press = robot.pilot.press("left", UP, STEP);
   await tick();
@@ -246,13 +221,13 @@ test("the arm takes steps again after a stop", async () => {
   expect(latest()?.tone).toBe("done");
 });
 
-test("a step out of reach moves nothing and says why", async () => {
+test("a refused submission says why", async () => {
   robot.refuse("unreachable", "Too far.");
   await robot.pilot.press("left", UP, STEP);
   expect(robot.started).toHaveLength(0);
   expect(latest()).toMatchObject({
     tone: "problem",
-    text: expect.stringMatching(/out of reach.*Too far/),
+    text: expect.stringMatching(/failed.*Too far/),
   });
 });
 
@@ -260,7 +235,7 @@ test("an arm that is not ready is not called out of reach", async () => {
   robot.refuse("arm_busy", "No fresh feedback from the arm");
   await robot.pilot.press("left", UP, STEP);
   expect(latest()?.text).toBe(
-    "Up 25 mm did not start. No fresh feedback from the arm",
+    "Up 25 mm failed. No fresh feedback from the arm",
   );
 });
 
