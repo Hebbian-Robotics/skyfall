@@ -21,7 +21,7 @@ import { Segments } from "./segments.js";
 const SIDES: readonly Side[] = ["left", "right"];
 
 export function App() {
-  const { state: robot, connected, quiet } = useRobot();
+  const { state: robot, connected, quiet, connectionError } = useRobot();
   const { feeds } = useCameras();
   const { arms: activity, power } = usePilot();
   const [chosen, setChosen] = useState<Partial<Record<Side, string>>>({});
@@ -51,6 +51,7 @@ export function App() {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     setShift(event.shiftKey);
     if (!keepsDefault(event)) event.preventDefault();
+    if (event.repeat) return;
     const request = readKey(event, { arms: shown });
     if (request?.kind !== "press" || request.action.kind === "grip")
       held.clear();
@@ -61,9 +62,11 @@ export function App() {
         if (request.action.kind === "grip")
           return void pilot.press(request.arm, request.action, step);
         return void held.press(
-          JSON.stringify([request, step]),
-          event.repeat,
+          request.arm,
+          event.code || event.key,
+          request.action,
           () => pilot.press(request.arm, request.action, step),
+          (actions) => pilot.hold(request.arm, actions, step),
         );
       case "camera":
         return setCamera((name) => feeds[request.index]?.name ?? name);
@@ -74,7 +77,8 @@ export function App() {
     }
   });
   const onKeyUp = useEffectEvent((event: KeyboardEvent) => {
-    held.clear();
+    if (event.key === "Shift") held.clear();
+    else held.release(event.code || event.key);
     setShift(event.shiftKey);
     if (!keepsDefault(event)) event.preventDefault();
   });
@@ -106,7 +110,7 @@ export function App() {
   const allOn = shown.length > 0 && shown.every(({ arm }) => hasTorque(arm));
   const moving = names.some((name) => activity[name]?.busy);
   const powerText = !connected
-    ? "No contact"
+    ? (connectionError ?? "No contact")
     : power === "turning on"
       ? "Turning on"
       : power === "turning off"
@@ -136,6 +140,16 @@ export function App() {
           Skyfall
         </h1>
         <AddCamera />
+        {names.some((name) => activity[name]?.interactive) && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!connected || moving || power !== null}
+            onClick={() => void pilot.release(names)}
+          >
+            Release control
+          </Button>
+        )}
         {allOn && (
           <Button
             variant="outline"

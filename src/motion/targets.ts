@@ -1,5 +1,5 @@
 import type { ArmState } from "hebbian-rua";
-import type { Grip, Move, StepSize, Turn } from "./actions.js";
+import type { Action, Grip, Move, StepSize, Turn } from "./actions.js";
 
 import {
   aboutAxis,
@@ -59,12 +59,12 @@ function bearing(from: Vector, to: Vector): number {
 export function moveTarget(
   arm: Pick<ArmState, "fixed_joint_origins" | "base_pose" | "measured_joints">,
   from: Pose,
-  direction: Move,
+  direction: Move | Vector,
   step: StepSize,
 ): Pose {
   const position = along(
     from.position,
-    DIRECTIONS[direction],
+    typeof direction === "string" ? DIRECTIONS[direction] : direction,
     step.millimeters / 1000,
   );
   const center = swingCenter(arm);
@@ -114,4 +114,46 @@ export function gripTarget(
     open: 1,
   }[change];
   return Math.min(1, Math.max(0, target));
+}
+
+export function heldTarget(
+  arm: ArmState,
+  from: Pose,
+  actions: readonly Exclude<Action, { kind: "grip" }>[],
+  step: StepSize,
+): Pose {
+  let translation: Vector = [0, 0, 0];
+  const turns = new Set<Turn>();
+  for (const action of actions) {
+    if (action.kind === "move")
+      translation = along(translation, DIRECTIONS[action.direction], 1);
+    else turns.add(action.direction);
+  }
+  const magnitude = Math.hypot(...translation);
+  let pose = magnitude
+    ? moveTarget(arm, from, translation, {
+        ...step,
+        millimeters: step.millimeters / magnitude,
+      })
+    : from;
+  for (const [positive, negative] of [
+    ["tilt up", "tilt down"],
+    ["roll right", "roll left"],
+    ["yaw right", "yaw left"],
+  ] as const) {
+    if (turns.has(positive) && turns.has(negative)) {
+      turns.delete(positive);
+      turns.delete(negative);
+    }
+  }
+  for (const direction of turns) {
+    pose = turnTarget(
+      arm,
+      pose,
+      toVector(arm.tool?.orientation.approach ?? [0, 0, -1]),
+      direction,
+      { ...step, degrees: step.degrees / Math.sqrt(turns.size) },
+    );
+  }
+  return pose;
 }

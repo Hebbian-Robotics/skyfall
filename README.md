@@ -17,7 +17,7 @@ plans and checks every movement.
 ## Start
 
 You need Node 22.22 or newer, [pnpm](https://pnpm.io) and a running RUA server,
-version 0.2.4.
+version 0.2.5.
 
 ```sh
 pnpm install
@@ -81,9 +81,13 @@ The default step is 10 mm, 10° or 10 percentage points of gripper opening.
 | Turn (degrees)                      | 1   | 2   | 5   | 10  | 15  | 30  | 45  |
 | Grip adjustment (percentage points) | 1   | 2   | 5   | 10  | 15  | 20  | 25  |
 
-Tap once for a single step. Hold a movement or turn key to repeat after
-successful steps. Repetition requires keyboard repeat events. Release to
-finish the current step or press Space to stop immediately. Gripper keys
+Tap for a single step on release. Hold a movement or turn key for 120 ms to
+follow continuously. Combine keys to steer diagonally (W + D moves forward and right).
+Opposite directions cancel. Release one key to continue along the remaining
+axes. Release the last key to brake and hold. The interactive job keeps the arm across gestures.
+Choose **Release control** to finish without turning off the motors. A single
+step or rehome ends that arm's interactive job before starting its plan.
+Press Space to stop. Gripper keys
 always act once. Small steps can be below the arm's positioning accuracy.
 
 Directions are the robot's own. The 3D view shows where each key takes the

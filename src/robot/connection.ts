@@ -17,6 +17,7 @@ export interface Robot {
   state: RobotState | null;
   /** Whether the server is still sending state. */
   connected: boolean;
+  connectionError: string | null;
   /** Arms whose reading is old, so the arm may not be where the page shows it. */
   quiet: readonly string[];
 }
@@ -29,24 +30,29 @@ export function useRobot(): Robot {
   const [robot, setRobot] = useState<Robot>({
     state: null,
     connected: false,
+    connectionError: null,
     quiet: [],
   });
   useEffect(() => {
     let state: RobotState | null = null;
     let receivedAt = -Infinity;
     let linked = false;
+    let connectionError: string | null = null;
     const show = () => {
       const connected =
-        linked && performance.now() - receivedAt < STALE_MILLISECONDS;
+        linked &&
+        client.isConnectedToRobot() &&
+        performance.now() - receivedAt < STALE_MILLISECONDS;
       const quiet = (state?.arms ?? [])
         .map(({ arm }) => arm)
         .filter((arm) => !connected || !feedback.isCurrent(arm));
       setRobot((previous) =>
         previous.state === state &&
         previous.connected === connected &&
+        previous.connectionError === connectionError &&
         previous.quiet.join() === quiet.join()
           ? previous
-          : { state, connected, quiet },
+          : { state, connected, quiet, connectionError },
       );
     };
     const stopState = client.onState((next) => {
@@ -57,6 +63,15 @@ export function useRobot(): Robot {
     });
     const stopConnection = client.onConnectionChange((connected) => {
       linked = connected;
+      if (connected)
+        void client.connectToRobot({ client: "Skyfall", record: false }).then(
+          () => {
+            connectionError = null;
+          },
+          (error) => {
+            connectionError = String(error);
+          },
+        );
     });
     const timer = setInterval(show, RENDER_MILLISECONDS);
     client.start();

@@ -41,8 +41,7 @@ export function readKey(
   event: KeyboardEvent,
   { arms }: KeyTargets,
 ): KeyRequest | null {
-  if (event.repeat && (event.key === "Escape" || event.key === " "))
-    return null;
+  if (event.repeat) return null;
   // ROBOT-SAFETY: Escape stops whatever has focus, and still closes a dialog.
   if (event.key === "Escape") return { kind: "stop" };
   // ROBOT-SAFETY: Keys meant for a form must never move an arm.
@@ -50,44 +49,75 @@ export function readKey(
   if (event.key === " ") return { kind: "stop" };
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = keycap(event);
-  if (!event.repeat && /^[1-9]$/.test(key))
-    return { kind: "camera", index: Number(key) - 1 };
-  if (!event.repeat && (key === "-" || key === "_"))
-    return { kind: "step size", change: -1 };
-  if (!event.repeat && (key === "=" || key === "+"))
-    return { kind: "step size", change: 1 };
+  if (/^[1-9]$/.test(key)) return { kind: "camera", index: Number(key) - 1 };
+  if (key === "-" || key === "_") return { kind: "step size", change: -1 };
+  if (key === "=" || key === "+") return { kind: "step size", change: 1 };
   for (const { side, arm, mode } of arms) {
     const binding = [
       ...directionKeys(side, event.shiftKey ? "turn" : mode, arm),
-      ...(event.repeat ? [] : gripKeys(side)),
+      ...gripKeys(side),
     ].find((candidate) => candidate?.key === key);
     if (binding) return { kind: "press", arm: arm.arm, action: binding.action };
   }
   return null;
 }
 
-// Only a real keyboard repeat can start another step. Never accumulate work
-// while a job is pending or start a timer that could outlive the key.
+// A short press commits on release. Holding never queues a sequence of jobs.
+type DirectionAction = Exclude<Action, { kind: "grip" }>;
+interface Gesture {
+  keys: Map<string, DirectionAction>;
+  timer: ReturnType<typeof setTimeout>;
+  start: () => void;
+  finish?: () => void;
+  tap: () => void;
+}
+
 export class HeldMovement {
-  #active: { binding: string; ready: boolean } | null = null;
+  #gestures = new Map<string, Gesture>();
 
   clear() {
-    this.#active = null;
+    for (const gesture of this.#gestures.values()) {
+      clearTimeout(gesture.timer);
+      gesture.finish?.();
+    }
+    this.#gestures.clear();
   }
 
-  async press(
-    binding: string,
-    repeat: boolean,
-    submit: () => Promise<boolean>,
+  release(code: string) {
+    for (const [arm, gesture] of this.#gestures) {
+      if (!gesture.keys.delete(code) || gesture.keys.size) continue;
+      this.#gestures.delete(arm);
+      clearTimeout(gesture.timer);
+      if (gesture.finish) gesture.finish();
+      else gesture.tap();
+    }
+  }
+
+  press(
+    arm: string,
+    code: string,
+    action: DirectionAction,
+    tap: () => void,
+    hold: (actions: () => DirectionAction[]) => () => void,
   ) {
-    if (!repeat) this.#active = { binding, ready: true };
-    const current = this.#active;
-    if (!current || current.binding !== binding) {
-      this.clear();
+    const existing = this.#gestures.get(arm);
+    if (existing) {
+      if (existing.keys.has(code)) return;
+      existing.keys.set(code, action);
+      existing.start();
       return;
     }
-    if (!current.ready) return;
-    current.ready = false;
-    current.ready = await submit();
+    const keys = new Map([[code, action]]);
+    const start = () => {
+      clearTimeout(gesture.timer);
+      gesture.finish ??= hold(() => Array.from(keys.values()));
+    };
+    const gesture: Gesture = {
+      keys,
+      start,
+      timer: setTimeout(start, 120),
+      tap,
+    };
+    this.#gestures.set(arm, gesture);
   }
 }
