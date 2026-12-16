@@ -1,0 +1,92 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Token names follow shadcn and the other Hebbian apps, so their components
+   work here unchanged. */
+:root {
+  color-scheme: light;
+  font-synthesis: none;
+  --background: #edf0f3;
+  --foreground: #161b22;
+  --card: #ffffff;
+  --muted: #e9ecf0;
+  --muted-foreground: #55606e;
+  --field: #ffffff;
+  --primary: #1f2732;
+  --primary-hover: #323d4b;
+  --primary-foreground: #ffffff;
+  --border: #d7dce3;
+  --input: #a9b2be;
+  --ring: #4a6cf0;
+  --disabled-fill: #edf0f3;
+  --disabled-text: #7b8593;
+  --destructive: #b3261e;
+  --destructive-soft: #fceeed;
+  --destructive-soft-hover: #f8dfdd;
+  --stop: #d3291f;
+  --stop-hover: #b81f16;
+  --stop-foreground: #ffffff;
+  --success: #17734a;
+  --picture: #1b222c;
+  --picture-foreground: #e4e8ee;
+  --left-arm: #2f55e0;
+  --right-arm: #b9540b;
+  --radius: 0.5rem;
+}
+
+[data-side="left"] {
+  --arm: var(--left-arm);
+}
+
+[data-side="right"] {
+  --arm: var(--right-arm);
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-field: var(--field);
+  --color-disabled: var(--disabled-fill);
+  --color-disabled-foreground: var(--disabled-text);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-soft-hover: var(--destructive-soft-hover);
+  --color-stop: var(--stop);
+  --color-stop-hover: var(--stop-hover);
+  --color-stop-foreground: var(--stop-foreground);
+  --color-success: var(--success);
+  --color-picture: var(--picture);
+  --color-picture-foreground: var(--picture-foreground);
+  --color-arm: var(--arm);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-sm text-foreground antialiased;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}

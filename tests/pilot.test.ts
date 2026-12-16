@@ -1,0 +1,292 @@
+import type { ArmState, RobotState } from "hebbian-rua";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { Action } from "../src/motion/actions.js";
+import { Pilot, type PilotClient } from "../src/motion/pilot.js";
+import { armState, finishedRun } from "./arm.js";
+
+const STEP = { millimeters: 25, degrees: 10 };
+const UP: Action = { kind: "move", direction: "up" };
+const CLOSE: Action = { kind: "grip", change: "close" };
+
+type Started = { job: unknown; options: unknown };
+type Submission = { onSubmission: (cancel: () => Promise<void>) => void };
+
+/** A server that finishes each job only when the test says so. */
+function fakeRobot(changes: Partial<ArmState> = {}) {
+  const arm = armState(changes);
+  const started: Started[] = [];
+  let refusal: { reason: string; detail: string } | null = null;
+  let reporting = true;
+  let delivered = Promise.resolve();
+  let finish: (outcome?: string) => void = () => {};
+  const stop = vi.fn(async (): Promise<unknown> => ({ status: "accepted" }));
+  const waitForState = vi.fn(async () => ({}));
+  const cancel = vi.fn(async () => {});
+  const client = {
+    getState: () => ({ arms: [arm] }) as unknown as RobotState,
+    waitForState,
+    arm: () => ({ stop }),
+    previewPoses: async ({ poses }: { poses: { id: string }[] }) => ({
+      results: poses.map(({ id }) => ({
+        id,
+        answer: refusal
+          ? { status: "refused", ...refusal }
+          : {
+              status: "answered",
+              projection: {
+                outcome: {
+                  kind: "solved",
+                  within_tolerance: true,
+                  pose: {
+                    joints: [1, 2, 3, 4, 5],
+                    quaternion: [1, 0, 0, 0],
+                    position_error_meters: 0,
+                    orientation_error_radians: 0,
+                  },
+                },
+              },
+            },
+      })),
+    }),
+    startJobExecution: async (
+      job: unknown,
+      _purpose: string,
+      _cameras: undefined,
+      options: Submission,
+    ) => {
+      let canceled = false;
+      const ended = new Promise((resolve) => {
+        finish = (outcome = "completed") => resolve(finishedRun({ outcome }));
+      });
+      options.onSubmission(async () => {
+        await cancel();
+        canceled = true;
+        finish("stopped");
+      });
+      await delivered;
+      // RUA turns away a job whose cancellation arrived first.
+      if (!canceled) started.push({ job, options });
+      return { wait: () => ended };
+    },
+  };
+  return {
+    pilot: new Pilot(client as unknown as PilotClient, () => reporting),
+    started,
+    stop,
+    cancel,
+    waitForState,
+    finish: (outcome?: string) => finish(outcome),
+    refuse: (reason: string, detail: string) => {
+      refusal = { reason, detail };
+    },
+    goQuiet: () => {
+      reporting = false;
+    },
+    /** Holds jobs on their way to the server until the returned call. */
+    delayDelivery: () => {
+      let deliver = () => {};
+      delivered = new Promise((resolve) => {
+        deliver = resolve;
+      });
+      return deliver;
+    },
+  };
+}
+
+let robot: ReturnType<typeof fakeRobot>;
+const left = () => robot.pilot.getSnapshot().arms.left;
+const latest = () => left()?.reports[0];
+const tick = () => new Promise((resolve) => setTimeout(resolve));
+const running = (count = 1) =>
+  vi.waitFor(() => expect(robot.started).toHaveLength(count));
+
+beforeEach(() => {
+  robot = fakeRobot();
+});
+
+test("runs the joints the preview checked", async () => {
+  const press = robot.pilot.press("left", UP, STEP);
+  await running();
+  expect(robot.started[0]).toMatchObject({
+    job: {
+      steps: [
+        {
+          arms: {
+            left: {
+              kind: "move",
+              goal: { kind: "joints", joints: [1, 2, 3, 4, 5] },
+            },
+          },
+        },
+      ],
+    },
+    options: { expectedRevisions: { left: 7 } },
+  });
+  expect(left()?.busy).not.toBeNull();
+  robot.finish();
+  await press;
+  expect(left()?.busy).toBeNull();
+});
+
+test("a press during a step is dropped, never queued", async () => {
+  const press = robot.pilot.press("left", UP, STEP);
+  await running();
+  await robot.pilot.press("left", UP, STEP);
+  expect(latest()?.text).toMatch(/^Ignored/);
+  await tick();
+  robot.finish();
+  await press;
+  expect(robot.started).toHaveLength(1);
+});
+
+test("equal steps get different numbers", async () => {
+  for (const count of [1, 2]) {
+    const press = robot.pilot.press("left", UP, STEP);
+    await running(count);
+    robot.finish();
+    await press;
+  }
+  expect(left()?.reports.map(({ number }) => number)).toEqual([2, 1]);
+});
+
+test("stop reaches the arm and cancels the running step", async () => {
+  const press = robot.pilot.press("left", UP, STEP);
+  await running();
+  await robot.pilot.stop(["left"]);
+  await press;
+  expect(robot.stop).toHaveBeenCalledOnce();
+  expect(robot.cancel).toHaveBeenCalledOnce();
+  expect(left()).toMatchObject({ busy: null, reports: [{ text: "Stopped." }] });
+});
+
+test("a stop while the step is still being checked keeps it from starting", async () => {
+  const press = robot.pilot.press("left", UP, STEP);
+  await robot.pilot.stop(["left"]);
+  await press;
+  expect(robot.started).toHaveLength(0);
+  expect(left()?.reports.map(({ text }) => text)).toEqual(["Stopped."]);
+});
+
+test("a stop while the step is on its way keeps it from starting", async () => {
+  const deliver = robot.delayDelivery();
+  const press = robot.pilot.press("left", UP, STEP);
+  await tick();
+  await robot.pilot.stop(["left"]);
+  deliver();
+  await press;
+  await tick();
+  expect(robot.cancel).toHaveBeenCalledOnce();
+  expect(robot.started).toHaveLength(0);
+  expect(latest()?.text).toBe("Stopped.");
+});
+
+test("says stopped only once the arm reads as still", async () => {
+  robot.waitForState.mockRejectedValueOnce(new Error("Timed out."));
+  await robot.pilot.stop(["left"]);
+  expect(latest()).toMatchObject({
+    tone: "problem",
+    text: expect.stringMatching(/has not shown that it is still/),
+  });
+});
+
+test("a refused stop is never reported as stopped", async () => {
+  robot.stop.mockResolvedValueOnce({ status: "refused", detail: "No link." });
+  await robot.pilot.stop(["left"]);
+  expect(left()?.reports).toMatchObject([
+    { tone: "problem", text: "Stop refused. Use the power cutoff. No link." },
+  ]);
+});
+
+test("a stop without an answer says to cut the power", async () => {
+  vi.useFakeTimers();
+  try {
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((milliseconds) => {
+        const controller = new AbortController();
+        setTimeout(
+          () => controller.abort(new Error("No answer.")),
+          milliseconds,
+        );
+        return controller.signal;
+      });
+    robot.stop.mockReturnValueOnce(new Promise(() => {}));
+    const stopping = robot.pilot.stop(["left"]);
+    expect(left()?.busy?.text).toBe("Stopping");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await stopping;
+    expect(latest()?.text).toMatch(/power cutoff/);
+    timeout.mockRestore();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an arm that stopped reporting does not move", async () => {
+  robot.goQuiet();
+  await robot.pilot.press("left", UP, STEP);
+  expect(robot.started).toHaveLength(0);
+  expect(latest()?.text).toMatch(/stopped reporting/);
+});
+
+test("the arm takes steps again after a stop", async () => {
+  await robot.pilot.stop(["left"]);
+  const press = robot.pilot.press("left", UP, STEP);
+  await running();
+  await tick();
+  robot.finish();
+  await press;
+  expect(latest()?.tone).toBe("done");
+});
+
+test("a step out of reach moves nothing and says why", async () => {
+  robot.refuse("unreachable", "Too far.");
+  await robot.pilot.press("left", UP, STEP);
+  expect(robot.started).toHaveLength(0);
+  expect(latest()).toMatchObject({
+    tone: "problem",
+    text: expect.stringMatching(/out of reach.*Too far/),
+  });
+});
+
+test("an arm that is not ready is not called out of reach", async () => {
+  robot.refuse("arm_busy", "No fresh feedback from the arm");
+  await robot.pilot.press("left", UP, STEP);
+  expect(latest()?.text).toBe(
+    "Up 25 mm did not start. No fresh feedback from the arm",
+  );
+});
+
+test("a key on a faulted arm names the fault", async () => {
+  robot = fakeRobot({ mode: "faulted", fault: "Overheated." });
+  await robot.pilot.press("left", UP, STEP);
+  expect(latest()?.text).toMatch(/Overheated/);
+});
+
+test("an arm with its motors off does not move", async () => {
+  robot = fakeRobot({ mode: "disabled" });
+  await robot.pilot.press("left", UP, STEP);
+  expect(robot.started).toHaveLength(0);
+  expect(latest()?.text).toMatch(/Turn the motors on/);
+});
+
+test("jaws that stop early are reported as maybe holding something", async () => {
+  const press = robot.pilot.press("left", CLOSE, STEP);
+  await running();
+  await tick();
+  // The server calls this completed although the jaws are still half open.
+  robot.finish();
+  await press;
+  expect(latest()?.text).toBe(
+    "Jaws stopped at 50% open. They may be holding something.",
+  );
+});
+
+test("a stop that does not get through says to cut the power", async () => {
+  robot.stop.mockRejectedValueOnce(new Error("Network down."));
+  await robot.pilot.stop(["left"]);
+  expect(latest()).toMatchObject({
+    tone: "problem",
+    text: expect.stringMatching(/power cutoff/),
+  });
+});

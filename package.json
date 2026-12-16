@@ -1,0 +1,65 @@
+{
+  "name": "skyfall",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Robot arm controls that a computer-use agent can see and press.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hebbian-Robotics/skyfall.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "packageManager": "pnpm@12.16.1",
+  "scripts": {
+    "dev": "pnpm --parallel run \"/^dev:/\"",
+    "dev:web": "vite",
+    "dev:relay": "tsx watch server/main.ts --without-key",
+    "build": "pnpm typecheck && vite build",
+    "start": "tsx server/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check --error-on-warnings .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "knip": "knip",
+    "check": "pnpm lint && pnpm typecheck && pnpm knip && pnpm test"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@hebbian/so101-model": "github:Hebbian-Robotics/so101#3818a15dedffd469b4d0b19204f97e39d3a5ba6e",
+    "@hono/node-server": "^2.1.11",
+    "@livekit/components-react": "^2.9.26",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@tanstack/react-query": "^5.108.7",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
+    "hebbian-rua": "0.2.4",
+    "hono": "^5.0.2",
+    "livekit-client": "^2.26.3",
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "tsx": "^4.23.15",
+    "urdf-loader": "^0.13.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "happy-dom": "^21.0.4",
+    "knip": "^6.55.0",
+    "shadcn": "4.24.1",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.4.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

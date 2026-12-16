@@ -1,0 +1,78 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, test } from "vitest";
+import { type KeyRequest, keepsDefault, readKey } from "../src/ui/keyboard.js";
+import { armState } from "./arm.js";
+
+const arms = [
+  { side: "left", arm: armState(), mode: "move" },
+  { side: "right", arm: armState({ arm: "right" }), mode: "turn" },
+] as const;
+
+/** Presses a key with the focus in `html`, as the page would see it. */
+function press(key: string, init: KeyboardEventInit = {}, html = "<p></p>") {
+  document.body.innerHTML = html;
+  const target = document.querySelector("[data-focus]") ?? document.body;
+  let request: KeyRequest | null = null;
+  let kept = true;
+  const listener = (event: KeyboardEvent) => {
+    request = readKey(event, { arms });
+    kept = keepsDefault(event);
+  };
+  window.addEventListener("keydown", listener, { capture: true, once: true });
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, ...init }),
+  );
+  return { request: request as KeyRequest | null, kept };
+}
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+const move = (arm: string, direction: string) => ({
+  kind: "press",
+  arm,
+  action: { kind: "move", direction },
+});
+const turn = (arm: string, direction: string) => ({
+  kind: "press",
+  arm,
+  action: { kind: "turn", direction },
+});
+
+test("each arm has its own keys and follows its own switch", () => {
+  expect(press("w").request).toEqual(move("left", "forward"));
+  expect(press("i").request).toEqual(turn("right", "tilt up"));
+  expect(press("z").request).toMatchObject({ arm: "left" });
+  expect(press("b").request).toBeNull();
+});
+
+test("Shift turns instead of moving", () => {
+  expect(press("W", { shiftKey: true }).request).toEqual(
+    turn("left", "tilt up"),
+  );
+});
+
+test("a held key is one press", () => {
+  expect(press("w", { repeat: true }).request).toBeNull();
+});
+
+test("browser shortcuts are left alone", () => {
+  expect(press("w", { metaKey: true }).request).toBeNull();
+  expect(press("w", { ctrlKey: true }).request).toBeNull();
+});
+
+test("Space and Escape stop, and Space does not press a button", () => {
+  const space = press(" ", {}, "<button data-focus>Open</button>");
+  expect(space).toEqual({ request: { kind: "stop" }, kept: false });
+  expect(press("Escape").request).toEqual({ kind: "stop" });
+});
+
+test.each([
+  ["a field", "<input data-focus>"],
+  ["a list", "<select data-focus></select>"],
+  ["a dialog", "<div role=dialog><button data-focus>Join</button></div>"],
+])("keys typed in %s move nothing, but Escape still stops", (_, html) => {
+  expect(press("w", {}, html).request).toBeNull();
+  expect(press(" ", {}, html)).toEqual({ request: null, kept: true });
+  expect(press("Escape", {}, html).request).toEqual({ kind: "stop" });
+});
