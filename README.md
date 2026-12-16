@@ -65,14 +65,26 @@ The agent can switch the motors on and off itself. Switching them off takes each
 arm back to where it was switched on first. If that fails, the page offers **Turn
 off here, arm drops**.
 
-| Keys                    | One arm, or the left one | Right arm       |
-| ----------------------- | ------------------------ | --------------- |
-| Up, forward, down       | `Q` `W` `E`              | `U` `I` `O`     |
-| Left, back, right       | `A` `S` `D`              | `J` `K` `L`     |
-| Close, −10%, +10%, open | `Z` `X` `C` `V`          | `N` `M` `,` `.` |
+| Keys                         | One arm, or the left one | Right arm       |
+| ---------------------------- | ------------------------ | --------------- |
+| Up, forward, down            | `Q` `W` `E`              | `U` `I` `O`     |
+| Left, back, right            | `A` `S` `D`              | `J` `K` `L`     |
+| Close, narrower, wider, open | `Z` `X` `C` `V`          | `N` `M` `,` `.` |
 
 Hold `Shift` to turn the gripper instead of moving it. `-` and `=` change the step
 size, the number keys switch cameras, and `Space` or `Escape` stops every arm.
+
+The default step is 10 mm, 10° or 10 percentage points of gripper opening.
+
+| Move (mm)                           | 1   | 2   | 5   | 10  | 25  | 50  | 100 |
+| ----------------------------------- | --- | --- | --- | --- | --- | --- | --- |
+| Turn (degrees)                      | 1   | 2   | 5   | 10  | 15  | 30  | 45  |
+| Grip adjustment (percentage points) | 1   | 2   | 5   | 10  | 15  | 20  | 25  |
+
+Tap once for a single step. Hold a movement or turn key to repeat after
+successful steps. Repetition requires keyboard repeat events. Release to
+finish the current step or press Space to stop immediately. Gripper keys
+always act once. Small steps can be below the arm's positioning accuracy.
 
 Directions are the robot's own. The 3D view shows where each key takes the
 gripper, because a wrist camera can show them turned around.
@@ -90,7 +102,7 @@ stops sending.
 
 ## What keeps it safe
 
-- One press is one step of at most 100 mm or 45°. Holding a key does nothing more.
+- A held key can travel farther than one step. Repeats stop on loss of focus or a failed step.
 - Each press sends one target directly. RUA can move partway toward an unreachable target. Check the video and step result before pressing again. Rehome returns to rest with motors on.
 - Presses during a step are dropped, not saved up, so none of them runs later on
   a picture that has changed.

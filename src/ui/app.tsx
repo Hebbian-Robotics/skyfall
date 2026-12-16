@@ -14,7 +14,7 @@ import type { Side } from "../motion/keys.js";
 import { chooseArms, hasTorque } from "../robot/arms.js";
 import { pilot, usePilot, useRobot } from "../robot/connection.js";
 import { ArmPanel } from "./arm-panel.js";
-import { keepsDefault, readKey } from "./keyboard.js";
+import { HeldMovement, keepsDefault, readKey } from "./keyboard.js";
 import { RobotView } from "./robot-view.js";
 import { Segments } from "./segments.js";
 
@@ -30,7 +30,7 @@ export function App() {
     right: "move",
   });
   const [shift, setShift] = useState(false);
-  const [stepIndex, setStepIndex] = useState(DEFAULT_STEP);
+  const [stepIndex, setStepIndex] = useState<number>(DEFAULT_STEP);
   const [camera, setCamera] = useState<string | null>(null);
 
   const allArms = robot?.arms ?? [];
@@ -39,20 +39,32 @@ export function App() {
     const arm = arms[side];
     return arm ? [{ side, arm, mode: modes[side] }] : [];
   });
-  const step = STEP_SIZES[stepIndex] ?? { millimeters: 25, degrees: 10 };
+  const step = STEP_SIZES[stepIndex] ?? STEP_SIZES[DEFAULT_STEP];
   const floor = robot?.surface_guard?.surface_height_meters ?? 0;
   const names = shown.map(({ arm }) => arm.arm);
-  const stop = () => void pilot.stop(allArms.map(({ arm }) => arm));
+  const [held] = useState(() => new HeldMovement());
+  const stop = () => {
+    held.clear();
+    void pilot.stop(allArms.map(({ arm }) => arm));
+  };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     setShift(event.shiftKey);
     if (!keepsDefault(event)) event.preventDefault();
     const request = readKey(event, { arms: shown });
+    if (request?.kind !== "press" || request.action.kind === "grip")
+      held.clear();
     switch (request?.kind) {
       case "stop":
         return stop();
       case "press":
-        return void pilot.press(request.arm, request.action, step);
+        if (request.action.kind === "grip")
+          return void pilot.press(request.arm, request.action, step);
+        return void held.press(
+          JSON.stringify([request, step]),
+          event.repeat,
+          () => pilot.press(request.arm, request.action, step),
+        );
       case "camera":
         return setCamera((name) => feeds[request.index]?.name ?? name);
       case "step size":
@@ -62,13 +74,21 @@ export function App() {
     }
   });
   const onKeyUp = useEffectEvent((event: KeyboardEvent) => {
+    held.clear();
     setShift(event.shiftKey);
     if (!keepsDefault(event)) event.preventDefault();
   });
   useEffect(() => {
     const down = (event: KeyboardEvent) => onKeyDown(event);
     const up = (event: KeyboardEvent) => onKeyUp(event);
-    const blur = () => setShift(false);
+    const blur = () => {
+      held.clear();
+      setShift(false);
+    };
+    const cancel = () => held.clear();
+    document.addEventListener("visibilitychange", blur);
+    window.addEventListener("pointerdown", cancel, true);
+    window.addEventListener("focusin", cancel, true);
     window.addEventListener("keydown", down, { capture: true });
     window.addEventListener("keyup", up, { capture: true });
     window.addEventListener("blur", blur);
@@ -76,8 +96,12 @@ export function App() {
       window.removeEventListener("keydown", down, { capture: true });
       window.removeEventListener("keyup", up, { capture: true });
       window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", blur);
+      window.removeEventListener("pointerdown", cancel, true);
+      window.removeEventListener("focusin", cancel, true);
+      held.clear();
     };
-  }, []);
+  }, [held]);
 
   const allOn = shown.length > 0 && shown.every(({ arm }) => hasTorque(arm));
   const moving = names.some((name) => activity[name]?.busy);
@@ -176,6 +200,7 @@ export function App() {
                 {shown.map(({ side, arm, mode }) => (
                   <ArmPanel
                     key={side}
+                    gripPercent={step.gripPercent}
                     side={side}
                     arm={arm}
                     floor={floor}
@@ -345,8 +370,8 @@ function StepSize({
         options={STEP_SIZES.map(({ millimeters, degrees }, position) => ({
           value: String(position),
           label: (
-            <span className="grid py-0.5 leading-tight">
-              <span>{millimeters} mm</span>
+            <span className="grid py-0.5 leading-tight text-xs">
+              <span>{millimeters}mm</span>
               <span className="text-xs font-normal">{degrees}°</span>
             </span>
           ),

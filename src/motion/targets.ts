@@ -1,6 +1,6 @@
 import type { ArmState } from "hebbian-rua";
 import type { Grip, Move, StepSize, Turn } from "./actions.js";
-import { GRIP_STEP } from "./actions.js";
+
 import {
   aboutAxis,
   along,
@@ -102,11 +102,15 @@ export function turnTarget(
   };
 }
 
-export function gripTarget(change: Grip, opening: number): number {
+export function gripTarget(
+  change: Grip,
+  opening: number,
+  gripPercent: number,
+): number {
   const target = {
     close: 0,
-    narrower: opening - GRIP_STEP,
-    wider: opening + GRIP_STEP,
+    narrower: opening - gripPercent / 100,
+    wider: opening + gripPercent / 100,
     open: 1,
   }[change];
   return Math.min(1, Math.max(0, target));

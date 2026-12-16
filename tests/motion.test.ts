@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { STEP_SIZES } from "../src/motion/actions.js";
+import { DEFAULT_STEP, STEP_SIZES } from "../src/motion/actions.js";
 import { aboutAxis, rotate, toVector, UP } from "../src/motion/geometry.js";
 import { directionKeys, gripKeys } from "../src/motion/keys.js";
 import {
@@ -11,7 +11,7 @@ import {
 import { chooseArms } from "../src/robot/arms.js";
 import { armState } from "./arm.js";
 
-const STEP = { millimeters: 100, degrees: 90 };
+const STEP = { millimeters: 100, degrees: 90, gripPercent: 10 };
 const from: Pose = { position: [0.2, 0, 0.1], quaternion: [1, 0, 0, 0] };
 const rounded = (values: readonly number[] | null | undefined) =>
   values?.map((value) => Number(value.toFixed(4)) + 0);
@@ -63,9 +63,9 @@ test("tilting a gripper that points down up makes it point away", () => {
 });
 
 test("grip steps stay between closed and open", () => {
-  expect(gripTarget("narrower", 0.05)).toBe(0);
-  expect(gripTarget("wider", 0.95)).toBe(1);
-  expect(gripTarget("wider", 0.5)).toBeCloseTo(0.6);
+  expect(gripTarget("narrower", 0.05, 10)).toBe(0);
+  expect(gripTarget("wider", 0.95, 10)).toBe(1);
+  expect(gripTarget("wider", 0.5, 10)).toBeCloseTo(0.6);
 });
 
 test("no key does two things", () => {
@@ -95,5 +95,16 @@ test("arms get the keys on the side where they stand", () => {
 
 test("the default step sits between finer and coarser ones", () => {
   const sizes = STEP_SIZES.map(({ millimeters }) => millimeters);
-  expect(sizes).toEqual([...sizes].sort((a, b) => a - b));
+  expect(sizes).toEqual([1, 2, 5, 10, 25, 50, 100]);
+  expect(STEP_SIZES[DEFAULT_STEP]).toEqual({
+    millimeters: 10,
+    degrees: 10,
+    gripPercent: 10,
+  });
+  for (const { gripPercent } of STEP_SIZES) {
+    expect(gripTarget("narrower", 0.5, gripPercent)).toBeCloseTo(
+      0.5 - gripPercent / 100,
+    );
+    expect(gripKeys("left", gripPercent)[2]?.label).toBe(`+${gripPercent}%`);
+  }
 });

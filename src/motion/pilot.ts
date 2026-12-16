@@ -131,7 +131,7 @@ export class Pilot {
     return this.#client.getState()?.arms.find(({ arm }) => arm === name);
   }
 
-  async press(name: string, action: Action, step: StepSize): Promise<void> {
+  async press(name: string, action: Action, step: StepSize): Promise<boolean> {
     // ROBOT-SAFETY: Presses are never queued. A queued step would run on a
     // picture the agent has not seen yet.
     if (this.#snapshot.power || this.#snapshot.arms[name]?.busy) {
@@ -139,7 +139,7 @@ export class Pilot {
         tone: "note",
         text: `Ignored ${actionName(action).toLowerCase()}. The arm was still busy.`,
       });
-      return;
+      return false;
     }
     const interrupt = this.#interrupt.signal;
     this.#setArm(name, {
@@ -159,9 +159,10 @@ export class Pilot {
             : `${describeAction(action, step)} failed. ${readableDetail(message(error))}`,
       };
     }
-    if (interrupt.aborted) return;
+    if (interrupt.aborted) return false;
     this.#setArm(name, { busy: null });
     this.#say(name, report);
+    return report.tone === "done";
   }
 
   async #step(
@@ -193,7 +194,11 @@ export class Pilot {
     if (action.kind === "grip") {
       if (arm.gripper_opening === null)
         throw new Blocked("This arm does not report a gripper.");
-      opening = gripTarget(action.change, arm.gripper_opening);
+      opening = gripTarget(
+        action.change,
+        arm.gripper_opening,
+        step.gripPercent,
+      );
       command = { kind: "gripper", gripper_opening: opening };
     } else {
       const from = this.#start(arm);

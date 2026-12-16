@@ -4,7 +4,7 @@ import type { Action } from "../src/motion/actions.js";
 import { Pilot, type PilotClient } from "../src/motion/pilot.js";
 import { armState, finishedRun } from "./arm.js";
 
-const STEP = { millimeters: 25, degrees: 10 };
+const STEP = { millimeters: 25, degrees: 10, gripPercent: 10 };
 const UP: Action = { kind: "move", direction: "up" };
 const CLOSE: Action = { kind: "grip", change: "close" };
 

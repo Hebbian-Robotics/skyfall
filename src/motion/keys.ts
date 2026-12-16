@@ -31,8 +31,8 @@ const TURNS: readonly Turn[] = [
 ];
 const GRIPS: readonly { change: Grip; label: string }[] = [
   { change: "close", label: "Close" },
-  { change: "narrower", label: "−10%" },
-  { change: "wider", label: "+10%" },
+  { change: "narrower", label: "Narrower" },
+  { change: "wider", label: "Wider" },
   { change: "open", label: "Open" },
 ];
 
@@ -62,10 +62,13 @@ export function directionKeys(
   });
 }
 
-export function gripKeys(side: Side): KeyBinding[] {
+export function gripKeys(side: Side, percent?: number): KeyBinding[] {
   return GRIPS.map(({ change, label }, index) => ({
     key: GRIP_KEYS[side][index] ?? "",
-    label,
+    label:
+      percent !== undefined && (change === "narrower" || change === "wider")
+        ? `${change === "wider" ? "+" : "−"}${percent}%`
+        : label,
     action: { kind: "grip", change },
   }));
 }

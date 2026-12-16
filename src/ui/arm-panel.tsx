@@ -27,6 +27,7 @@ const MODES = [
 ] as const;
 
 type ArmPanelProps = {
+  gripPercent: number;
   side: Side;
   arm: ArmState;
   floor: number;
@@ -48,6 +49,7 @@ function sameAction(a: Action | null | undefined, b: Action): boolean {
 }
 
 export function ArmPanel({
+  gripPercent,
   side,
   arm,
   floor,
@@ -195,7 +197,7 @@ export function ArmPanel({
         <>
           <Jaws opening={arm.gripper_opening} />
           <div className="grid max-h-27 min-h-12 flex-1 grid-cols-4 gap-1.5">
-            {gripKeys(side).map(key)}
+            {gripKeys(side, gripPercent).map(key)}
           </div>
         </>
       )}

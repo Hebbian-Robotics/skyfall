@@ -6,7 +6,7 @@ import { finishedRun } from "./arm.js";
 const down = (run: Finished["run"]) =>
   reportFinished({
     action: { kind: "move", direction: "down" },
-    step: { millimeters: 25, degrees: 10 },
+    step: { millimeters: 25, degrees: 10, gripPercent: 10 },
     run,
     seconds: 0.7,
     target: { position: [0.2, 0, 0.075], quaternion: [1, 0, 0, 0] },
@@ -53,7 +53,7 @@ test("a completed command in a job that failed is a problem", () => {
 const tiltUp = (run: Finished["run"]) =>
   reportFinished({
     action: { kind: "turn", direction: "tilt up" },
-    step: { millimeters: 25, degrees: 10 },
+    step: { millimeters: 25, degrees: 10, gripPercent: 10 },
     run,
     seconds: 0.7,
     target: {
@@ -94,7 +94,7 @@ test("a step another command took over is not called stopped", () => {
 const grip = (target: number, measured: number, kind: string | null) =>
   reportFinished({
     action: { kind: "grip", change: "narrower" },
-    step: { millimeters: 25, degrees: 10 },
+    step: { millimeters: 25, degrees: 10, gripPercent: 10 },
     run: finishedRun({
       command: { kind: "gripper" },
       gripper: kind === null ? null : { kind },

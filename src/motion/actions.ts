@@ -27,19 +27,19 @@ export type Mode = "move" | "turn";
 export interface StepSize {
   millimeters: number;
   degrees: number;
+  gripPercent: number;
 }
 
-export const STEP_SIZES: readonly StepSize[] = [
-  { millimeters: 5, degrees: 2 },
-  { millimeters: 10, degrees: 5 },
-  { millimeters: 25, degrees: 10 },
-  { millimeters: 50, degrees: 20 },
-  { millimeters: 100, degrees: 45 },
-];
-export const DEFAULT_STEP = 2;
-
-/** How far one press of narrower or wider moves the jaws, out of 1. */
-export const GRIP_STEP = 0.1;
+export const STEP_SIZES = [
+  { millimeters: 1, degrees: 1, gripPercent: 1 },
+  { millimeters: 2, degrees: 2, gripPercent: 2 },
+  { millimeters: 5, degrees: 5, gripPercent: 5 },
+  { millimeters: 10, degrees: 10, gripPercent: 10 },
+  { millimeters: 25, degrees: 15, gripPercent: 15 },
+  { millimeters: 50, degrees: 30, gripPercent: 20 },
+  { millimeters: 100, degrees: 45, gripPercent: 25 },
+] as const satisfies readonly StepSize[];
+export const DEFAULT_STEP = 3;
 
 export function actionName(action: Action): string {
   const name = action.kind === "grip" ? action.change : action.direction;
