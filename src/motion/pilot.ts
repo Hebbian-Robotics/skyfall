@@ -1,4 +1,10 @@
-import type { ArmState, Job, JobRun, RuaClient } from "hebbian-rua";
+import type {
+  ArmState,
+  InteractiveJob,
+  Job,
+  JobRun,
+  RuaClient,
+} from "hebbian-rua";
 import { CommandRefusedError } from "hebbian-rua";
 import { armProblem, hasTorque } from "../robot/arms.js";
 import { type Action, actionName, type StepSize } from "./actions.js";
@@ -10,11 +16,17 @@ import {
   type Report,
   reportFinished,
 } from "./report.js";
-import { gripTarget, moveTarget, type Pose, turnTarget } from "./targets.js";
+import {
+  gripTarget,
+  heldTarget,
+  moveTarget,
+  type Pose,
+  turnTarget,
+} from "./targets.js";
 
 export type PilotClient = Pick<
   RuaClient,
-  | "startLiveMotion"
+  | "startInteractiveJob"
   | "arm"
   | "onJobRun"
   | "getState"
@@ -31,6 +43,7 @@ interface NumberedReport extends Report {
 }
 
 export interface ArmActivity {
+  interactive?: boolean;
   /** What the arm is doing now, or null when it is free. */
   busy: { action: Action | null; text: string } | null;
   /** The last few results, newest first. */
@@ -93,6 +106,10 @@ export class Pilot {
   /** Aborted by Stop, which then says itself how the arm ended up. */
   #interrupt = new AbortController();
   #jobs = new Set<{ arm: string; cancel: () => Promise<void> }>();
+  #interactive = new Map<
+    string,
+    { job: InteractiveJob; stopGesture: () => void; unsubscribe: () => void }
+  >();
   #stops = 0;
   #reports = 0;
 
@@ -206,12 +223,34 @@ export class Pilot {
         );
   }
 
-  hold(name: string, action: Action, step: StepSize): () => void {
-    if (
-      action.kind === "grip" ||
-      this.#snapshot.power ||
-      this.#snapshot.arms[name]?.busy
-    )
+  async #release(name: string) {
+    const entry = this.#interactive.get(name);
+    if (!entry) return;
+    entry.stopGesture();
+    entry.unsubscribe();
+    this.#interactive.delete(name);
+    this.#setArm(name, { interactive: false });
+    await entry.job.finish();
+  }
+
+  async release(arms: readonly string[]) {
+    for (const name of arms) {
+      if (!this.#interactive.has(name)) continue;
+      this.#setArm(name, { busy: { action: null, text: "Releasing control" } });
+      await this.#attempt(name, "Could not release control", async () => {
+        await this.#release(name);
+        return "Control released.";
+      });
+    }
+  }
+
+  hold(
+    name: string,
+    actions: () => Exclude<Action, { kind: "grip" }>[],
+    step: StepSize,
+  ): () => void {
+    const action = actions()[0];
+    if (!action || this.#snapshot.power || this.#snapshot.arms[name]?.busy)
       return () => {};
     const interrupt = this.#interrupt.signal;
     this.#intended.delete(name);
@@ -228,7 +267,7 @@ export class Pilot {
       return () => {};
     }
     this.#setArm(name, {
-      busy: { action, text: `Holding ${actionName(action)}` },
+      busy: { action, text: "Steering" },
       restFailed: false,
     });
     // ROBOT-SAFETY: Limit lead from measured feedback even on a slow link.
@@ -238,25 +277,67 @@ export class Pilot {
       degrees: Math.min(10, step.degrees),
     };
     let ended = false;
-    const motion = this.#client.startLiveMotion({
-      arm: name,
-      expectedRevision: arm.revision,
-      onError: fail,
-    });
+    let active = this.#interactive.get(name);
+    if (!active) {
+      const forget = () => {
+        if (this.#interactive.get(name) !== active) return;
+        active?.stopGesture();
+        active?.unsubscribe();
+        this.#interactive.delete(name);
+        if (!interrupt.aborted)
+          this.#setArm(name, { busy: null, interactive: false });
+      };
+      const job = this.#client.startInteractiveJob({
+        arm: name,
+        expectedRevision: arm.revision,
+        onError(error) {
+          forget();
+          report(error);
+        },
+      });
+      active = { job, stopGesture: () => {}, unsubscribe: () => {} };
+      this.#interactive.set(name, active);
+      this.#setArm(name, { interactive: true });
+      void job.id.then(
+        (id) => {
+          if (!active || this.#interactive.get(name) !== active) return;
+          const unsubscribe = this.#client.onJobRun((run) => {
+            if (
+              run?.id === id &&
+              ["stopped", "completed", "canceled"].includes(run.phase.state)
+            ) {
+              forget();
+              if (run.phase.state !== "completed")
+                report(
+                  "Interactive control ended. Release the key before starting again.",
+                );
+            }
+          });
+          if (this.#interactive.get(name) === active)
+            active.unsubscribe = unsubscribe;
+          else unsubscribe();
+        },
+        () => {},
+      );
+    }
+    const motion = active.job;
     const timer = setInterval(update, 50);
-    const finish = () => {
-      if (ended) return;
+    const stopGesture = () => {
       ended = true;
       clearInterval(timer);
       interrupt.removeEventListener("abort", finish);
-      void motion
-        .finish()
-        .catch((error) => {
-          if (!interrupt.aborted) report(error);
-        })
-        .finally(() => {
-          if (!interrupt.aborted) this.#setArm(name, { busy: null });
-        });
+    };
+    active.stopGesture = stopGesture;
+    const finish = () => {
+      if (ended) return;
+      stopGesture();
+      void motion.hold().then(
+        () => {
+          if (!interrupt.aborted && active === this.#interactive.get(name))
+            this.#setArm(name, { busy: null });
+        },
+        () => {},
+      );
     };
     function fail(error: unknown) {
       if (!ended) report(error);
@@ -272,7 +353,7 @@ export class Pilot {
         armProblem(current)
       )
         throw new Blocked("Live control lost fresh arm feedback.");
-      const pose = this.#target(current, action, lead);
+      const pose = heldTarget(current, this.#start(current), actions(), lead);
       motion.update({
         position: pose.position,
         orientation: { kind: "quaternion", quaternion: pose.quaternion },
@@ -358,6 +439,10 @@ export class Pilot {
     options: { purpose: string; revision: number; interrupt: AbortSignal },
   ) {
     const { purpose, revision, interrupt } = options;
+    if (this.#interactive.has(name)) {
+      await this.#release(name);
+      interrupt.throwIfAborted();
+    }
     return orAborted(
       this.#execute(name, command, purpose, revision, interrupt),
       interrupt,
@@ -475,6 +560,7 @@ export class Pilot {
   }
 
   async #stopArm(arm: string): Promise<Report> {
+    if (this.#interactive.has(arm)) void this.#release(arm).catch(() => {});
     const cancels = [...this.#jobs]
       .filter((job) => job.arm === arm)
       .map((job) => job.cancel());
@@ -540,6 +626,8 @@ export class Pilot {
       if (!state || !hasTorque(state)) continue;
       const result = await this.#attempt(arm, "Motors stay on", async () => {
         if (!inPlace) await this.#rest(state, interrupt);
+        else if (this.#interactive.has(arm))
+          void this.#release(arm).catch(() => {});
         interrupt.throwIfAborted();
         await this.#command(arm, "disable");
         return "Motors off.";

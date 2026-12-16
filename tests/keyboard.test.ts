@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
+
 import { afterEach, expect, test, vi } from "vitest";
+import { heldTarget } from "../src/motion/targets.js";
 import {
   HeldMovement,
   type KeyRequest,
@@ -69,7 +71,9 @@ test("tap commits once, hold releases once and blur cancels a pending tap", () =
     const events: string[] = [];
     const down = () =>
       held.press(
+        "arm",
         "KeyW",
+        { kind: "move", direction: "forward" },
         () => events.push("tap"),
         () => {
           events.push("hold");
@@ -124,4 +128,46 @@ test("holding Enter cannot repeatedly activate a focused button", () => {
   const button = "<button data-focus>Move</button>";
   expect(press("Enter", {}, button).kept).toBe(true);
   expect(press("Enter", { repeat: true }, button).kept).toBe(false);
+});
+
+test("rolling between held keys steers one gesture at constant reach", () => {
+  const held = new HeldMovement();
+  const arm = armState();
+  const finish = vi.fn();
+  const starts = vi.fn();
+  let position = (): number[] => [];
+  const pressDirection = (direction: "forward" | "right" | "back") =>
+    held.press(
+      "arm",
+      direction,
+      { kind: "move", direction },
+      () => {
+        throw Error("Unexpected tap");
+      },
+      (actions) => {
+        starts();
+        position = () =>
+          heldTarget(
+            arm,
+            { position: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+            actions(),
+            { millimeters: 10, degrees: 10, gripPercent: 10 },
+          ).position;
+        return finish;
+      },
+    );
+  pressDirection("forward");
+  pressDirection("right");
+  expect(position()[0]).toBeCloseTo(0.01 / Math.sqrt(2), 7);
+  expect(position()[1]).toBeCloseTo(-0.01 / Math.sqrt(2), 7);
+  held.release("right");
+  expect(position()).toEqual([0.01, 0, 0]);
+  pressDirection("back");
+  expect(position()).toEqual([0, 0, 0]);
+  held.release("forward");
+  expect(position()).toEqual([-0.01, 0, 0]);
+  expect(starts).toHaveBeenCalledTimes(1);
+  expect(finish).not.toHaveBeenCalled();
+  held.release("back");
+  expect(finish).toHaveBeenCalledTimes(1);
 });

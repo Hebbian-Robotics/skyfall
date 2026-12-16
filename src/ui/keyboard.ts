@@ -63,39 +63,61 @@ export function readKey(
 }
 
 // A short press commits on release. Holding never queues a sequence of jobs.
+type DirectionAction = Exclude<Action, { kind: "grip" }>;
+interface Gesture {
+  keys: Map<string, DirectionAction>;
+  timer: ReturnType<typeof setTimeout>;
+  start: () => void;
+  finish?: () => void;
+  tap: () => void;
+}
+
 export class HeldMovement {
-  #active: { code: string; cancel: () => void; release: () => void } | null =
-    null;
+  #gestures = new Map<string, Gesture>();
 
   clear() {
-    this.#active?.cancel();
-    this.#active = null;
+    for (const gesture of this.#gestures.values()) {
+      clearTimeout(gesture.timer);
+      gesture.finish?.();
+    }
+    this.#gestures.clear();
   }
 
   release(code: string) {
-    if (this.#active?.code !== code) return;
-    const active = this.#active;
-    this.#active = null;
-    active.release();
+    for (const [arm, gesture] of this.#gestures) {
+      if (!gesture.keys.delete(code) || gesture.keys.size) continue;
+      this.#gestures.delete(arm);
+      clearTimeout(gesture.timer);
+      if (gesture.finish) gesture.finish();
+      else gesture.tap();
+    }
   }
 
-  press(code: string, tap: () => void, hold: () => () => void) {
-    this.clear();
-    let finish: (() => void) | undefined;
-    const timer = setTimeout(() => {
-      finish = hold();
-    }, 120);
-    const cancel = () => {
-      clearTimeout(timer);
-      finish?.();
+  press(
+    arm: string,
+    code: string,
+    action: DirectionAction,
+    tap: () => void,
+    hold: (actions: () => DirectionAction[]) => () => void,
+  ) {
+    const existing = this.#gestures.get(arm);
+    if (existing) {
+      if (existing.keys.has(code)) return;
+      existing.keys.set(code, action);
+      existing.start();
+      return;
+    }
+    const keys = new Map([[code, action]]);
+    const start = () => {
+      clearTimeout(gesture.timer);
+      gesture.finish ??= hold(() => Array.from(keys.values()));
     };
-    this.#active = {
-      code,
-      cancel,
-      release: () => {
-        cancel();
-        if (!finish) tap();
-      },
+    const gesture: Gesture = {
+      keys,
+      start,
+      timer: setTimeout(start, 120),
+      tap,
     };
+    this.#gestures.set(arm, gesture);
   }
 }

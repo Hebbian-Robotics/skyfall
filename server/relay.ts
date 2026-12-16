@@ -162,7 +162,7 @@ export function createRelay({
   relay.post("/rua/session/connect", forward);
   relay.post("/rua/session/disconnect", forward);
   relay.get("/rua/session/connections/:id/live", forward);
-  relay.post("/rua/live-motion", forward);
+  relay.post("/rua/job-runs/:id/input", forward);
   relay.get("/rua/instance", forward);
   relay.post("/rua/commands", async (context) => {
     const body = await context.req.raw

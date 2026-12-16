@@ -1,6 +1,6 @@
 # Skyfall
 
-This branch requires a sibling RUA checkout at `../RUA` at `fd035cbd915acfa479e79bbd8c5a6adf173075a9`.
+This branch requires a sibling RUA checkout at `../RUA` at `556972d2b58a410336a8f5431340fa27ec4eb9ec`.
 Run `pnpm install && pnpm --dir typescript-client build` there before installing Skyfall.
 Use the matching RUA server.
 
@@ -86,7 +86,12 @@ The default step is 10 mm, 10° or 10 percentage points of gripper opening.
 | Grip adjustment (percentage points) | 1   | 2   | 5   | 10  | 15  | 20  | 25  |
 
 Tap for a single step on release. Hold a movement or turn key for 120 ms to
-follow continuously. Release to brake and hold, or press Space to stop. Gripper keys
+follow continuously. Combine keys to steer diagonally (W + D moves forward and right).
+Opposite directions cancel. Release one key to continue along the remaining
+axes. Release the last key to brake and hold. The interactive job keeps the arm across gestures.
+Choose **Release control** to finish without turning off the motors. A single
+step or rehome ends that arm's interactive job before starting its plan.
+Press Space to stop. Gripper keys
 always act once. Small steps can be below the arm's positioning accuracy.
 
 Directions are the robot's own. The 3D view shows where each key takes the

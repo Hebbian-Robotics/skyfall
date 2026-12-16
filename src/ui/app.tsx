@@ -62,9 +62,11 @@ export function App() {
         if (request.action.kind === "grip")
           return void pilot.press(request.arm, request.action, step);
         return void held.press(
+          request.arm,
           event.code || event.key,
+          request.action,
           () => pilot.press(request.arm, request.action, step),
-          () => pilot.hold(request.arm, request.action, step),
+          (actions) => pilot.hold(request.arm, actions, step),
         );
       case "camera":
         return setCamera((name) => feeds[request.index]?.name ?? name);
@@ -138,6 +140,16 @@ export function App() {
           Skyfall
         </h1>
         <AddCamera />
+        {names.some((name) => activity[name]?.interactive) && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!connected || moving || power !== null}
+            onClick={() => void pilot.release(names)}
+          >
+            Release control
+          </Button>
+        )}
         {allOn && (
           <Button
             variant="outline"
