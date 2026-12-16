@@ -1,6 +1,6 @@
 # Skyfall
 
-This branch requires a sibling RUA checkout at `../RUA` at `cd403e7e472d8cd033c5203dbfa1de6dc5f3b903`.
+This branch requires a sibling RUA checkout at `../RUA` at `6eb14a83cb54aaecb79f963c8ecb336fb4348393`.
 Run `pnpm install && pnpm --dir typescript-client build` there before installing Skyfall.
 Use the matching RUA server.
 

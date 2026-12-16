@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Hebbian-Robotics/rua
-          ref: cd403e7e472d8cd033c5203dbfa1de6dc5f3b903
+          ref: 6eb14a83cb54aaecb79f963c8ecb336fb4348393
           path: rua-sdk-source
           persist-credentials: false
       - run: |
