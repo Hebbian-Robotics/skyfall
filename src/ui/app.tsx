@@ -37,9 +37,7 @@ export function App() {
   const arms = chooseArms(allArms, chosen);
   const shown = SIDES.flatMap((side) => {
     const arm = arms[side];
-    return arm
-      ? [{ side, arm, mode: shift ? ("turn" as const) : modes[side] }]
-      : [];
+    return arm ? [{ side, arm, mode: modes[side] }] : [];
   });
   const step = STEP_SIZES[stepIndex] ?? { millimeters: 25, degrees: 10 };
   const floor = robot?.surface_guard?.surface_height_meters ?? 0;
@@ -47,7 +45,7 @@ export function App() {
   const stop = () => void pilot.stop(allArms.map(({ arm }) => arm));
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Shift") setShift(true);
+    setShift(event.shiftKey);
     if (!keepsDefault(event)) event.preventDefault();
     const request = readKey(event, { arms: shown });
     switch (request?.kind) {
@@ -64,7 +62,7 @@ export function App() {
     }
   });
   const onKeyUp = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Shift") setShift(false);
+    setShift(event.shiftKey);
     if (!keepsDefault(event)) event.preventDefault();
   });
   useEffect(() => {
@@ -194,7 +192,7 @@ export function App() {
                     onChoose={(name) =>
                       setChosen((previous) => ({ ...previous, [side]: name }))
                     }
-                    mode={mode}
+                    mode={shift ? "turn" : mode}
                     onMode={(next) =>
                       setModes((previous) => ({ ...previous, [side]: next }))
                     }

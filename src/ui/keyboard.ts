@@ -16,15 +16,25 @@ export interface KeyTargets {
 /** Whether a key belongs to a form or dialog and not to the arms. */
 function isTyping(target: EventTarget | null): boolean {
   return (
-    target instanceof HTMLElement &&
-    target.closest("input, textarea, select, [role=dialog]") !== null
+    target instanceof Element &&
+    target.closest(
+      'input, textarea, select, dialog, [role=dialog], [role=textbox], [role=combobox], [contenteditable]:not([contenteditable="false"])',
+    ) !== null
   );
 }
 
 /** Whether the browser should leave this key alone. */
 export function keepsDefault(event: KeyboardEvent): boolean {
-  // Space would otherwise press the last clicked button.
-  return event.key !== " " || isTyping(event.target);
+  if (event.isComposing || isTyping(event.target)) return true;
+  // A held Enter would keep clicking the focused movement or power button.
+  if (
+    event.key === "Enter" &&
+    event.repeat &&
+    event.target instanceof Element &&
+    event.target.closest("button")
+  )
+    return false;
+  return event.key !== " ";
 }
 
 export function readKey(
@@ -36,7 +46,7 @@ export function readKey(
   // ROBOT-SAFETY: Escape stops whatever has focus, and still closes a dialog.
   if (event.key === "Escape") return { kind: "stop" };
   // ROBOT-SAFETY: Keys meant for a form must never move an arm.
-  if (isTyping(event.target)) return null;
+  if (event.isComposing || isTyping(event.target)) return null;
   if (event.key === " ") return { kind: "stop" };
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = keycap(event);

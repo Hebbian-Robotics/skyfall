@@ -68,6 +68,8 @@ test("Space and Escape stop, and Space does not press a button", () => {
 });
 
 test.each([
+  ["editable text", "<div contenteditable><span data-focus></span></div>"],
+  ["a custom text field", "<div role=textbox data-focus></div>"],
   ["a field", "<input data-focus>"],
   ["a list", "<select data-focus></select>"],
   ["a dialog", "<div role=dialog><button data-focus>Join</button></div>"],
@@ -75,4 +77,14 @@ test.each([
   expect(press("w", {}, html).request).toBeNull();
   expect(press(" ", {}, html)).toEqual({ request: null, kept: true });
   expect(press("Escape", {}, html).request).toEqual({ kind: "stop" });
+});
+
+test("composing text cannot issue a movement", () => {
+  expect(press("w", { isComposing: true }).request).toBeNull();
+});
+
+test("holding Enter cannot repeatedly activate a focused button", () => {
+  const button = "<button data-focus>Move</button>";
+  expect(press("Enter", {}, button).kept).toBe(true);
+  expect(press("Enter", { repeat: true }, button).kept).toBe(false);
 });
