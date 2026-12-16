@@ -14,7 +14,12 @@ import { gripTarget, moveTarget, type Pose, turnTarget } from "./targets.js";
 
 export type PilotClient = Pick<
   RuaClient,
-  "arm" | "onJobRun" | "getState" | "startJobExecution" | "waitForState"
+  | "startLiveMotion"
+  | "arm"
+  | "onJobRun"
+  | "getState"
+  | "startJobExecution"
+  | "waitForState"
 >;
 
 /**
@@ -165,12 +170,7 @@ export class Pilot {
     return report.tone === "done";
   }
 
-  async #step(
-    name: string,
-    action: Action,
-    step: StepSize,
-    interrupt: AbortSignal,
-  ): Promise<Report> {
+  #readyArm(name: string) {
     const arm = this.#arm(name);
     if (!arm) throw new Blocked("This arm is not connected.");
     const problem = armProblem(arm);
@@ -186,6 +186,117 @@ export class Pilot {
         "This arm stopped reporting its position. Wait for it.",
       );
 
+    return arm;
+  }
+
+  #target(
+    arm: ArmState,
+    action: Exclude<Action, { kind: "grip" }>,
+    step: StepSize,
+  ) {
+    const from = this.#start(arm);
+    return action.kind === "move"
+      ? moveTarget(arm, from, action.direction, step)
+      : turnTarget(
+          arm,
+          from,
+          toVector(arm.tool?.orientation.approach ?? [0, 0, -1]),
+          action.direction,
+          step,
+        );
+  }
+
+  hold(name: string, action: Action, step: StepSize): () => void {
+    if (
+      action.kind === "grip" ||
+      this.#snapshot.power ||
+      this.#snapshot.arms[name]?.busy
+    )
+      return () => {};
+    const interrupt = this.#interrupt.signal;
+    this.#intended.delete(name);
+    const report = (error: unknown) =>
+      this.#say(name, {
+        tone: "problem",
+        text: readableDetail(message(error)),
+      });
+    let arm: ArmState;
+    try {
+      arm = this.#readyArm(name);
+    } catch (error) {
+      report(error);
+      return () => {};
+    }
+    this.#setArm(name, {
+      busy: { action, text: `Holding ${actionName(action)}` },
+      restFailed: false,
+    });
+    // ROBOT-SAFETY: Limit lead from measured feedback even on a slow link.
+    const lead = {
+      ...step,
+      millimeters: Math.min(20, step.millimeters),
+      degrees: Math.min(10, step.degrees),
+    };
+    let ended = false;
+    const motion = this.#client.startLiveMotion({
+      arm: name,
+      expectedRevision: arm.revision,
+      onError: fail,
+    });
+    const timer = setInterval(update, 50);
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      clearInterval(timer);
+      interrupt.removeEventListener("abort", finish);
+      void motion
+        .finish()
+        .catch((error) => {
+          if (!interrupt.aborted) report(error);
+        })
+        .finally(() => {
+          if (!interrupt.aborted) this.#setArm(name, { busy: null });
+        });
+    };
+    function fail(error: unknown) {
+      if (!ended) report(error);
+      finish();
+    }
+    const tick = () => {
+      const current = this.#arm(name);
+      if (
+        !current ||
+        !hasTorque(current) ||
+        !this.#isCurrent(name) ||
+        current.revision !== arm.revision ||
+        armProblem(current)
+      )
+        throw new Blocked("Live control lost fresh arm feedback.");
+      const pose = this.#target(current, action, lead);
+      motion.update({
+        position: pose.position,
+        orientation: { kind: "quaternion", quaternion: pose.quaternion },
+      });
+    };
+    function update() {
+      try {
+        tick();
+      } catch (error) {
+        fail(error);
+      }
+    }
+    interrupt.addEventListener("abort", finish, { once: true });
+    update();
+    return finish;
+  }
+
+  async #step(
+    name: string,
+    action: Action,
+    step: StepSize,
+    interrupt: AbortSignal,
+  ): Promise<Report> {
+    const arm = this.#readyArm(name);
     const started = performance.now();
     let command: ArmAction;
     let pose: Pose | null = null;
@@ -201,17 +312,7 @@ export class Pilot {
       );
       command = { kind: "gripper", gripper_opening: opening };
     } else {
-      const from = this.#start(arm);
-      pose =
-        action.kind === "move"
-          ? moveTarget(arm, from, action.direction, step)
-          : turnTarget(
-              arm,
-              from,
-              toVector(arm.tool?.orientation.approach ?? [0, 0, -1]),
-              action.direction,
-              step,
-            );
+      pose = this.#target(arm, action, step);
       command = {
         kind: "move",
         goal: {

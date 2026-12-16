@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   HeldMovement,
   type KeyRequest,
@@ -57,47 +57,40 @@ test("Shift turns instead of moving", () => {
   );
 });
 
-test("only movement keys repeat", () => {
-  expect(press("w", { repeat: true }).request).toEqual(move("left", "forward"));
-  for (const key of ["z", "x", "1", "=", " "])
+test("keyboard auto-repeat never submits additional work", () => {
+  for (const key of ["w", "z", "x", "1", "=", " "])
     expect(press(key, { repeat: true }).request).toBeNull();
 });
 
-test("holds repeat after success and stop after a refusal or release", async () => {
-  const held = new HeldMovement();
-  let attempts = 0;
-  const submit = async () => ++attempts < 2;
-  await held.press("up", true, submit);
-  expect(attempts).toBe(0);
-  await held.press("up", false, submit);
-  await held.press("up", true, submit);
-  await held.press("up", true, submit);
-  expect(attempts).toBe(2);
-  await held.press("up", false, submit);
-  held.clear();
-  await held.press("up", true, submit);
-  expect(attempts).toBe(3);
-});
-
-test("repeats during a move are discarded and late success cannot restart a released key", async () => {
-  const held = new HeldMovement();
-  let finish = () => {};
-  const pending = held.press(
-    "up",
-    false,
-    () =>
-      new Promise<boolean>((resolve) => {
-        finish = () => resolve(true);
-      }),
-  );
-  const unexpected = async (): Promise<boolean> => {
-    throw new Error("unexpected repeat");
-  };
-  await held.press("up", true, unexpected);
-  held.clear();
-  finish();
-  await pending;
-  await held.press("up", true, unexpected);
+test("tap commits once, hold releases once and blur cancels a pending tap", () => {
+  vi.useFakeTimers();
+  try {
+    const held = new HeldMovement();
+    const events: string[] = [];
+    const down = () =>
+      held.press(
+        "KeyW",
+        () => events.push("tap"),
+        () => {
+          events.push("hold");
+          return () => events.push("release");
+        },
+      );
+    down();
+    held.release("KeyW");
+    down();
+    vi.advanceTimersByTime(200);
+    held.release("KeyA");
+    expect(events).toEqual(["tap", "hold"]);
+    held.release("KeyW");
+    down();
+    held.clear();
+    vi.advanceTimersByTime(200);
+    held.release("KeyW");
+    expect(events).toEqual(["tap", "hold", "release"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("browser shortcuts are left alone", () => {

@@ -1,5 +1,9 @@
 # Skyfall
 
+This branch requires a sibling RUA checkout at `../RUA` at `fd035cbd915acfa479e79bbd8c5a6adf173075a9`.
+Run `pnpm install && pnpm --dir typescript-client build` there before installing Skyfall.
+Use the matching RUA server.
+
 Robot arm controls that a computer-use agent can see and press.
 
 Some agents work by watching a screen and using the keyboard and mouse. Skyfall
@@ -81,9 +85,8 @@ The default step is 10 mm, 10° or 10 percentage points of gripper opening.
 | Turn (degrees)                      | 1   | 2   | 5   | 10  | 15  | 30  | 45  |
 | Grip adjustment (percentage points) | 1   | 2   | 5   | 10  | 15  | 20  | 25  |
 
-Tap once for a single step. Hold a movement or turn key to repeat after
-successful steps. Repetition requires keyboard repeat events. Release to
-finish the current step or press Space to stop immediately. Gripper keys
+Tap for a single step on release. Hold a movement or turn key for 120 ms to
+follow continuously. Release to brake and hold, or press Space to stop. Gripper keys
 always act once. Small steps can be below the arm's positioning accuracy.
 
 Directions are the robot's own. The 3D view shows where each key takes the

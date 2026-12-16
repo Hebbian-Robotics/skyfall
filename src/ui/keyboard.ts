@@ -41,8 +41,7 @@ export function readKey(
   event: KeyboardEvent,
   { arms }: KeyTargets,
 ): KeyRequest | null {
-  if (event.repeat && (event.key === "Escape" || event.key === " "))
-    return null;
+  if (event.repeat) return null;
   // ROBOT-SAFETY: Escape stops whatever has focus, and still closes a dialog.
   if (event.key === "Escape") return { kind: "stop" };
   // ROBOT-SAFETY: Keys meant for a form must never move an arm.
@@ -50,44 +49,53 @@ export function readKey(
   if (event.key === " ") return { kind: "stop" };
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = keycap(event);
-  if (!event.repeat && /^[1-9]$/.test(key))
-    return { kind: "camera", index: Number(key) - 1 };
-  if (!event.repeat && (key === "-" || key === "_"))
-    return { kind: "step size", change: -1 };
-  if (!event.repeat && (key === "=" || key === "+"))
-    return { kind: "step size", change: 1 };
+  if (/^[1-9]$/.test(key)) return { kind: "camera", index: Number(key) - 1 };
+  if (key === "-" || key === "_") return { kind: "step size", change: -1 };
+  if (key === "=" || key === "+") return { kind: "step size", change: 1 };
   for (const { side, arm, mode } of arms) {
     const binding = [
       ...directionKeys(side, event.shiftKey ? "turn" : mode, arm),
-      ...(event.repeat ? [] : gripKeys(side)),
+      ...gripKeys(side),
     ].find((candidate) => candidate?.key === key);
     if (binding) return { kind: "press", arm: arm.arm, action: binding.action };
   }
   return null;
 }
 
-// Only a real keyboard repeat can start another step. Never accumulate work
-// while a job is pending or start a timer that could outlive the key.
+// A short press commits on release. Holding never queues a sequence of jobs.
 export class HeldMovement {
-  #active: { binding: string; ready: boolean } | null = null;
+  #active: { code: string; cancel: () => void; release: () => void } | null =
+    null;
 
   clear() {
+    this.#active?.cancel();
     this.#active = null;
   }
 
-  async press(
-    binding: string,
-    repeat: boolean,
-    submit: () => Promise<boolean>,
-  ) {
-    if (!repeat) this.#active = { binding, ready: true };
-    const current = this.#active;
-    if (!current || current.binding !== binding) {
-      this.clear();
-      return;
-    }
-    if (!current.ready) return;
-    current.ready = false;
-    current.ready = await submit();
+  release(code: string) {
+    if (this.#active?.code !== code) return;
+    const active = this.#active;
+    this.#active = null;
+    active.release();
+  }
+
+  press(code: string, tap: () => void, hold: () => () => void) {
+    this.clear();
+    let finish: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      finish = hold();
+    }, 120);
+    const cancel = () => {
+      clearTimeout(timer);
+      finish?.();
+    };
+    this.#active = {
+      code,
+      cancel,
+      release: () => {
+        cancel();
+        if (!finish) tap();
+      },
+    };
   }
 }
