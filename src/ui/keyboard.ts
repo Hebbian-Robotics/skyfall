@@ -62,24 +62,17 @@ export function readKey(
   return null;
 }
 
-// A short press commits on release. Holding never queues a sequence of jobs.
 type DirectionAction = Exclude<Action, { kind: "grip" }>;
 interface Gesture {
   keys: Map<string, DirectionAction>;
-  timer: ReturnType<typeof setTimeout>;
-  start: () => void;
-  finish?: () => void;
-  tap: () => void;
+  finish: (cancel?: boolean) => void;
 }
 
 export class HeldMovement {
   #gestures = new Map<string, Gesture>();
 
   clear() {
-    for (const gesture of this.#gestures.values()) {
-      clearTimeout(gesture.timer);
-      gesture.finish?.();
-    }
+    for (const gesture of this.#gestures.values()) gesture.finish(true);
     this.#gestures.clear();
   }
 
@@ -87,9 +80,7 @@ export class HeldMovement {
     for (const [arm, gesture] of this.#gestures) {
       if (!gesture.keys.delete(code) || gesture.keys.size) continue;
       this.#gestures.delete(arm);
-      clearTimeout(gesture.timer);
-      if (gesture.finish) gesture.finish();
-      else gesture.tap();
+      gesture.finish();
     }
   }
 
@@ -97,27 +88,17 @@ export class HeldMovement {
     arm: string,
     code: string,
     action: DirectionAction,
-    tap: () => void,
-    hold: (actions: () => DirectionAction[]) => () => void,
+    hold: (actions: () => DirectionAction[]) => Gesture["finish"],
   ) {
     const existing = this.#gestures.get(arm);
     if (existing) {
-      if (existing.keys.has(code)) return;
       existing.keys.set(code, action);
-      existing.start();
       return;
     }
     const keys = new Map([[code, action]]);
-    const start = () => {
-      clearTimeout(gesture.timer);
-      gesture.finish ??= hold(() => Array.from(keys.values()));
-    };
-    const gesture: Gesture = {
+    this.#gestures.set(arm, {
       keys,
-      start,
-      timer: setTimeout(start, 120),
-      tap,
-    };
-    this.#gestures.set(arm, gesture);
+      finish: hold(() => Array.from(keys.values())),
+    });
   }
 }

@@ -65,7 +65,6 @@ export function App() {
           request.arm,
           event.code || event.key,
           request.action,
-          () => pilot.press(request.arm, request.action, step),
           (actions) => pilot.hold(request.arm, actions, step),
         );
       case "camera":
@@ -87,6 +86,7 @@ export function App() {
     const up = (event: KeyboardEvent) => onKeyUp(event);
     const blur = () => {
       held.clear();
+      pilot.pauseSteering();
       setShift(false);
     };
     const cancel = () => held.clear();
@@ -104,6 +104,7 @@ export function App() {
       window.removeEventListener("pointerdown", cancel, true);
       window.removeEventListener("focusin", cancel, true);
       held.clear();
+      pilot.pauseSteering();
     };
   }, [held]);
 

@@ -30,12 +30,13 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
   const cancel = vi.fn(async () => {});
   const listeners = new Set<(run: ReturnType<typeof finishedRun>) => void>();
   const interactiveJob = {
-    id: new Promise<string>(() => {}),
-    update: () => {},
-    hold: async () => {},
+    id: Promise.resolve("live"),
+    update: vi.fn<(target: { position: number[] }) => void>(),
+    hold: vi.fn(async () => {}),
+    finish: vi.fn(async () => {}),
   };
   const client = {
-    startInteractiveJob: () => interactiveJob,
+    startInteractiveJob: vi.fn(() => interactiveJob),
     onJobRun(listener: (run: ReturnType<typeof finishedRun>) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -67,6 +68,8 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
   };
   return {
     listeners,
+    interactiveJob,
+    start: client.startInteractiveJob,
     arm,
     pilot: new Pilot(client as unknown as PilotClient, () => reporting),
     started,
@@ -103,38 +106,48 @@ beforeEach(() => {
   robot = fakeRobot();
 });
 
-test("submits the requested pose directly", async () => {
-  const press = robot.pilot.press("left", UP, STEP);
-  await running();
-  expect(robot.started[0]).toMatchObject({
-    job: {
-      steps: [
-        {
-          arms: {
-            left: {
-              kind: "move",
-              goal: {
-                kind: "pose",
-                position: [0.2, 0, 0.125],
-                orientation: { kind: "quaternion", quaternion: [1, 0, 0, 0] },
-              },
-            },
-          },
-        },
-      ],
-    },
-    options: { expectedRevisions: { left: 7 } },
-  });
-  expect(left()?.busy).not.toBeNull();
-  robot.finish();
-  await press;
+test("taps and holds share a job until five seconds of inactivity", async () => {
+  vi.useFakeTimers();
+  try {
+    const step = { ...STEP, millimeters: 5 };
+    for (let count = 0; count < 3; count++) {
+      await robot.pilot.press("left", UP, step);
+      await vi.advanceTimersByTimeAsync(30);
+    }
+    expect(
+      robot.interactiveJob.update.mock.calls.at(-1)?.[0].position[2],
+    ).toBeCloseTo(0.115);
+    expect(robot.started).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(robot.interactiveJob.hold).toHaveBeenCalledOnce();
+    const release = robot.pilot.hold("left", () => [UP], step);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(robot.start).toHaveBeenCalledOnce();
+    expect(robot.interactiveJob.finish).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(robot.interactiveJob.finish).toHaveBeenCalledOnce();
+    expect(left()?.interactive).toBe(false);
+    await robot.pilot.press("left", UP, step);
+    expect(robot.start).toHaveBeenCalledTimes(2);
+    await robot.pilot.release(["left"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("blur brakes a tap and prevents follow-up motion", async () => {
+  await robot.pilot.press("left", UP, STEP);
+  robot.pilot.pauseSteering();
+  expect(robot.interactiveJob.hold).toHaveBeenCalledOnce();
   expect(left()?.busy).toBeNull();
+  await robot.pilot.release(["left"]);
 });
 
 test("a press during a step is dropped, never queued", async () => {
-  const press = robot.pilot.press("left", UP, STEP);
+  const press = robot.pilot.press("left", CLOSE, STEP);
   await running();
-  await robot.pilot.press("left", UP, STEP);
+  await robot.pilot.press("left", CLOSE, STEP);
   expect(latest()?.text).toMatch(/^Ignored/);
   await tick();
   robot.finish();
@@ -144,7 +157,7 @@ test("a press during a step is dropped, never queued", async () => {
 
 test("equal steps get different numbers", async () => {
   for (const count of [1, 2]) {
-    const press = robot.pilot.press("left", UP, STEP);
+    const press = robot.pilot.press("left", CLOSE, STEP);
     await running(count);
     robot.finish();
     await press;
@@ -153,7 +166,7 @@ test("equal steps get different numbers", async () => {
 });
 
 test("stop reaches the arm and cancels the running step", async () => {
-  const press = robot.pilot.press("left", UP, STEP);
+  const press = robot.pilot.press("left", CLOSE, STEP);
   await running();
   await robot.pilot.stop(["left"]);
   await press;
@@ -164,7 +177,7 @@ test("stop reaches the arm and cancels the running step", async () => {
 
 test("stop cancels a step in flight", async () => {
   const deliver = robot.delayDelivery();
-  const press = robot.pilot.press("left", UP, STEP);
+  const press = robot.pilot.press("left", CLOSE, STEP);
   await tick();
   await robot.pilot.stop(["left"]);
   deliver();
@@ -226,9 +239,10 @@ test("an arm that stopped reporting does not move", async () => {
 
 test("the arm takes steps again after a stop", async () => {
   await robot.pilot.stop(["left"]);
-  const press = robot.pilot.press("left", UP, STEP);
+  const press = robot.pilot.press("left", CLOSE, STEP);
   await running();
   await tick();
+  robot.arm.gripper_opening = 0;
   robot.finish();
   await press;
   expect(latest()?.tone).toBe("done");
@@ -236,7 +250,7 @@ test("the arm takes steps again after a stop", async () => {
 
 test("a refused submission says why", async () => {
   robot.refuse("unreachable", "Too far.");
-  await robot.pilot.press("left", UP, STEP);
+  await robot.pilot.press("left", CLOSE, STEP);
   expect(robot.started).toHaveLength(0);
   expect(latest()).toMatchObject({
     tone: "problem",
@@ -246,9 +260,9 @@ test("a refused submission says why", async () => {
 
 test("an arm that is not ready is not called out of reach", async () => {
   robot.refuse("arm_busy", "No fresh feedback from the arm");
-  await robot.pilot.press("left", UP, STEP);
+  await robot.pilot.press("left", CLOSE, STEP);
   expect(latest()?.text).toBe(
-    "Up 25 mm failed. No fresh feedback from the arm",
+    "Grip close failed. No fresh feedback from the arm",
   );
 });
 
@@ -287,7 +301,7 @@ test("a stop that does not get through says to cut the power", async () => {
 });
 
 test("a matching terminal event and fresh feedback release the keys without waiting for HTTP", async () => {
-  const press = robot.pilot.press("left", UP, STEP);
+  const press = robot.pilot.press("left", CLOSE, STEP);
   await running();
   robot.arm.revision++;
   for (const listener of robot.listeners)
@@ -299,7 +313,7 @@ test("a matching terminal event and fresh feedback release the keys without wait
   await press;
   expect(left()?.busy).toBeNull();
   expect(robot.listeners.size).toBe(0);
-  expect(robot.waitForState).not.toHaveBeenCalled();
+  expect(robot.waitForState).toHaveBeenCalledOnce();
 });
 
 test("rehome returns to rest and leaves the motors on", async () => {
@@ -353,4 +367,64 @@ test("turning off in place skips returning to rest", async () => {
   await robot.pilot.turnOff(["left"], { inPlace: true });
   expect(robot.started).toHaveLength(0);
   expect(robot.disable).toHaveBeenCalledExactlyOnceWith({ immediately: true });
+});
+
+test("a delayed admission still delivers a short tap, but never replays an expired one", async () => {
+  vi.useFakeTimers();
+  try {
+    let admit = (_id: string) => {};
+    robot.interactiveJob.id = new Promise<string>((resolve) => {
+      admit = resolve;
+    });
+    await robot.pilot.press("left", UP, STEP);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(robot.interactiveJob.hold).not.toHaveBeenCalled();
+    admit("live");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(robot.interactiveJob.hold).toHaveBeenCalledOnce();
+    await robot.pilot.release(["left"]);
+    robot.interactiveJob.id = new Promise<string>(() => {});
+    await robot.pilot.press("left", UP, STEP);
+    await vi.advanceTimersByTimeAsync(501);
+    expect(robot.interactiveJob.hold).toHaveBeenCalledTimes(2);
+    await robot.pilot.release(["left"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("WWW AAA DDD adjusts one target as feedback catches up", async () => {
+  const step = { ...STEP, millimeters: 10 };
+  const lastPosition = () =>
+    robot.interactiveJob.update.mock.calls.at(-1)?.[0].position;
+  const actions = { W: "forward", A: "left", D: "right" } as const;
+  for (const key of ["W", "A", "D"] as const) {
+    for (let index = 0; index < 3; index++) {
+      await robot.pilot.press(
+        "left",
+        { kind: "move", direction: actions[key] },
+        step,
+      );
+      const position = lastPosition();
+      if (!position || !robot.arm.tool) throw new Error("Missing pose");
+      robot.arm.tool.position = [...position];
+      robot.arm.mode = "moving";
+    }
+    expect(lastPosition()?.[0]).toBeCloseTo(0.23);
+    expect(lastPosition()?.[1]).toBeCloseTo(key === "A" ? 0.03 : 0);
+  }
+  expect(robot.start).toHaveBeenCalledOnce();
+  expect(robot.started).toHaveLength(0);
+  await robot.pilot.release(["left"]);
+});
+
+test("repeated taps cannot build up motion behind stalled feedback", async () => {
+  for (let index = 0; index < 10; index++)
+    await robot.pilot.press("left", UP, STEP);
+  const height = () =>
+    robot.interactiveJob.update.mock.calls.at(-1)?.[0].position[2];
+  expect(height()).toBeCloseTo(0.12);
+  await robot.pilot.press("left", { kind: "move", direction: "down" }, STEP);
+  expect(height()).toBeCloseTo(0.1);
+  await robot.pilot.release(["left"]);
 });

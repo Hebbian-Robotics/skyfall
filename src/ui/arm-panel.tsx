@@ -92,7 +92,10 @@ export function ArmPanel({
         aria-keyshortcuts={
           mode === "turn" ? `Shift+${binding.key}` : binding.key
         }
-        aria-disabled={!ready || moving}
+        aria-disabled={
+          !ready ||
+          (moving && !(activity?.steering && binding.action.kind !== "grip"))
+        }
         disabled={!ready}
         onClick={() => onPress(binding.action)}
         className={cn(

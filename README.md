@@ -81,13 +81,15 @@ The default step is 10 mm, 10° or 10 percentage points of gripper opening.
 | Turn (degrees)                      | 1   | 2   | 5   | 10  | 15  | 30  | 45  |
 | Grip adjustment (percentage points) | 1   | 2   | 5   | 10  | 15  | 20  | 25  |
 
-Tap for a single step on release. Hold a movement or turn key for 120 ms to
-follow continuously. Combine keys to steer diagonally (W + D moves forward and right).
-Opposite directions cancel. Release one key to continue along the remaining
-axes. Release the last key to brake and hold. The interactive job keeps the arm across gestures.
-Choose **Release control** to finish without turning off the motors. A single
-step or rehome ends that arm's interactive job before starting its plan.
-Press Space to stop. Gripper keys
+Tap a direction or click its button to adjust the target by up to one step. Rapid
+taps adjust the same target. Hold a key to steer continuously. W + D moves
+forward and right. Opposite directions cancel. Release one key to keep moving
+along the remaining axes. Release the last held key to brake and hold.
+
+Each arm shares one interactive job across taps and holds. After five seconds
+without input, Skyfall releases control and leaves the motors on. Choose
+**Release control** to finish sooner. Rehome and gripper commands finish the
+interactive job first. Press Space to stop. Gripper keys
 always act once. Small steps can be below the arm's positioning accuracy.
 
 Directions are the robot's own. The 3D view shows where each key takes the
@@ -106,15 +108,14 @@ stops sending.
 
 ## What keeps it safe
 
-- A held key can travel farther than one step. Repeats stop on loss of focus or a failed step.
-- Each press sends one target directly. RUA can move partway toward an unreachable target. Check the video and step result before pressing again. Rehome returns to rest with motors on.
-- Presses during a step are dropped, not saved up, so none of them runs later on
-  a picture that has changed.
+- Steering follows the latest target. Skyfall limits the lead over measured
+  feedback to 20 mm and 10°. Larger steps and rapid taps may travel less than the requested
+  distance. Check the video. Losing focus brakes steering.
+- Rehome returns to rest with motors on.
 - Stop cancels the step in progress, or one still on its way to RUA. It is always
   on screen and keeps working when the robot's live state is lost. The page says
   "Stopped" only once the arm reads as still.
 - An arm that stops reporting its position takes no new steps.
-- A step that was cut short or ended more than 15 mm or 6° off is shown as a problem.
 - Keys typed into a form never move an arm.
 - The page only opens on this computer and needs the printed link. Other websites
   cannot send commands through it.

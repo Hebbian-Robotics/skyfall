@@ -41,7 +41,7 @@ function sentence(text: string): string {
 }
 
 /** A move that ends this far from its target did not get there. */
-export const MISSED_METERS = 0.015;
+const MISSED_METERS = 0.015;
 /** The same for a turn. */
 const MISSED_RADIANS = 0.1;
 /** How far the jaws can end from their target and still count as there. */

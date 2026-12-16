@@ -64,37 +64,19 @@ test("keyboard auto-repeat never submits additional work", () => {
     expect(press(key, { repeat: true }).request).toBeNull();
 });
 
-test("tap commits once, hold releases once and blur cancels a pending tap", () => {
-  vi.useFakeTimers();
-  try {
-    const held = new HeldMovement();
-    const events: string[] = [];
-    const down = () =>
-      held.press(
-        "arm",
-        "KeyW",
-        { kind: "move", direction: "forward" },
-        () => events.push("tap"),
-        () => {
-          events.push("hold");
-          return () => events.push("release");
-        },
-      );
-    down();
-    held.release("KeyW");
-    down();
-    vi.advanceTimersByTime(200);
-    held.release("KeyA");
-    expect(events).toEqual(["tap", "hold"]);
-    held.release("KeyW");
-    down();
-    held.clear();
-    vi.advanceTimersByTime(200);
-    held.release("KeyW");
-    expect(events).toEqual(["tap", "hold", "release"]);
-  } finally {
-    vi.useRealTimers();
-  }
+test("keys start immediately, release once and cancel on blur", () => {
+  const held = new HeldMovement();
+  const finish = vi.fn();
+  const start = vi.fn(() => finish);
+  const down = () =>
+    held.press("arm", "KeyW", { kind: "move", direction: "forward" }, start);
+  down();
+  expect(start).toHaveBeenCalledTimes(1);
+  held.release("KeyW");
+  down();
+  held.clear();
+  held.release("KeyW");
+  expect(finish.mock.calls).toEqual([[], [true]]);
 });
 
 test("browser shortcuts are left alone", () => {
@@ -137,25 +119,17 @@ test("rolling between held keys steers one gesture at constant reach", () => {
   const starts = vi.fn();
   let position = (): number[] => [];
   const pressDirection = (direction: "forward" | "right" | "back") =>
-    held.press(
-      "arm",
-      direction,
-      { kind: "move", direction },
-      () => {
-        throw Error("Unexpected tap");
-      },
-      (actions) => {
-        starts();
-        position = () =>
-          heldTarget(
-            arm,
-            { position: [0, 0, 0], quaternion: [0, 0, 0, 1] },
-            actions(),
-            { millimeters: 10, degrees: 10, gripPercent: 10 },
-          ).position;
-        return finish;
-      },
-    );
+    held.press("arm", direction, { kind: "move", direction }, (actions) => {
+      starts();
+      position = () =>
+        heldTarget(
+          arm,
+          { position: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+          actions(),
+          { millimeters: 10, degrees: 10, gripPercent: 10 },
+        ).position;
+      return finish;
+    });
   pressDirection("forward");
   pressDirection("right");
   expect(position()[0]).toBeCloseTo(0.01 / Math.sqrt(2), 7);
