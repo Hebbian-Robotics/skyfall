@@ -6,7 +6,22 @@ const relay = `http://127.0.0.1:${process.env.SKYFALL_PORT || 8795}`;
 export default defineConfig({
   plugins: [tailwindcss()],
   resolve: { tsconfigPaths: true },
-  build: { target: "es2023", chunkSizeWarningLimit: 1200 },
+  build: {
+    target: "es2023",
+    // The page is served from this computer, so one large file is fine.
+    chunkSizeWarningLimit: 3000,
+    rolldownOptions: {
+      onwarn(warning, warn) {
+        // WHY: "use client" is for React server components, which Skyfall has none of.
+        if (
+          warning.code === "MODULE_LEVEL_DIRECTIVE" &&
+          warning.message.includes('"use client"')
+        )
+          return;
+        warn(warning);
+      },
+    },
+  },
   server: {
     proxy: {
       "/rua": {
