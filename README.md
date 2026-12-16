@@ -1,9 +1,5 @@
 # Skyfall
 
-This branch requires a sibling RUA checkout at `../RUA` at `e6a1f0281b009ca90b814707b4fdeff0dcb3215d`.
-Run `pnpm install && pnpm --dir typescript-client build` there before installing Skyfall.
-Use the matching RUA server.
-
 Robot arm controls that a computer-use agent can see and press.
 
 Some agents work by watching a screen and using the keyboard and mouse. Skyfall
@@ -21,7 +17,7 @@ plans and checks every movement.
 ## Start
 
 You need Node 22.22 or newer, [pnpm](https://pnpm.io) and a running RUA server,
-version 0.2.4.
+version 0.2.5.
 
 ```sh
 pnpm install

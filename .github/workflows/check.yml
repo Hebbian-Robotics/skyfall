@@ -21,17 +21,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      # Build the matching SDK until the live API is published.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: Hebbian-Robotics/rua
-          ref: e6a1f0281b009ca90b814707b4fdeff0dcb3215d
-          path: rua-sdk-source
-          persist-credentials: false
-      - run: |
-          mv rua-sdk-source ../RUA
-          pnpm --dir ../RUA install --frozen-lockfile
-          pnpm --dir ../RUA/typescript-client build
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm build
