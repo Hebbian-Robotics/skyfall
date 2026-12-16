@@ -19,6 +19,7 @@ import {
 import {
   gripTarget,
   heldTarget,
+  holdHeight,
   moveTarget,
   type Pose,
   turnTarget,
@@ -45,7 +46,11 @@ interface NumberedReport extends Report {
 export interface ArmActivity {
   interactive?: boolean;
   /** What the arm is doing now, or null when it is free. */
-  busy: { action: Action | null; text: string } | null;
+  busy: {
+    action: Action | null;
+    actions?: readonly Action[];
+    text: string;
+  } | null;
   /** The last few results, newest first. */
   reports: readonly NumberedReport[];
   /** The arm could not return to rest, so turning it off would drop it. */
@@ -284,6 +289,8 @@ export class Pilot {
       degrees: Math.min(10, step.degrees),
     };
     let ended = false;
+    let failed = false;
+    let desiredHeight = this.#start(arm).position[2];
     let active = this.#interactive.get(name);
     if (active?.releasing) {
       this.#setArm(name, { busy: null });
@@ -319,7 +326,12 @@ export class Pilot {
               ["stopped", "completed", "canceled"].includes(run.phase.state)
             ) {
               forget();
-              if (run.phase.state !== "completed")
+              if (run.phase.state === "canceled")
+                this.#say(name, {
+                  tone: "note",
+                  text: "Live control ended. Release the key before starting again.",
+                });
+              else if (run.phase.state === "stopped")
                 report(
                   "Interactive control ended. Release the key before starting again.",
                 );
@@ -343,16 +355,28 @@ export class Pilot {
     const finish = () => {
       if (ended) return;
       stopGesture();
+      if (!interrupt.aborted && active === this.#interactive.get(name))
+        this.#setArm(name, { busy: { action: null, text: "Stopping" } });
       void motion.hold().then(
         () => {
-          if (!interrupt.aborted && active === this.#interactive.get(name))
+          if (
+            !interrupt.aborted &&
+            active === this.#interactive.get(name) &&
+            active.stopGesture === stopGesture
+          ) {
             this.#setArm(name, { busy: null });
+            if (!failed)
+              this.#say(name, { tone: "note", text: "Live motion paused." });
+          }
         },
         () => {},
       );
     };
     function fail(error: unknown) {
-      if (!ended) report(error);
+      if (!ended) {
+        failed = true;
+        report(error);
+      }
       finish();
     }
     const tick = () => {
@@ -365,7 +389,28 @@ export class Pilot {
         armProblem(current)
       )
         throw new Blocked("Live control lost fresh arm feedback.");
-      const pose = heldTarget(current, this.#start(current), actions(), lead);
+      const measured = this.#start(current);
+      const currentActions = [...actions()];
+      const busy = this.#snapshot.arms[name]?.busy;
+      if (JSON.stringify(busy?.actions) !== JSON.stringify(currentActions))
+        this.#setArm(name, {
+          busy: { action: null, actions: currentActions, text: "Steering" },
+        });
+      const vertical = currentActions.some(
+        (item) =>
+          item.kind === "move" &&
+          (item.direction === "up" || item.direction === "down"),
+      );
+      if (vertical) desiredHeight = measured.position[2];
+      const target = heldTarget(current, measured, currentActions, lead);
+      const pose = vertical
+        ? target
+        : holdHeight(
+            target,
+            measured.position,
+            desiredHeight,
+            lead.millimeters / 1000,
+          );
       motion.update({
         position: pose.position,
         orientation: { kind: "quaternion", quaternion: pose.quaternion },

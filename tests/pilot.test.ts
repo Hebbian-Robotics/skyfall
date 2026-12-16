@@ -29,7 +29,13 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
   const waitForState = vi.fn(async () => ({}));
   const cancel = vi.fn(async () => {});
   const listeners = new Set<(run: ReturnType<typeof finishedRun>) => void>();
+  const interactiveJob = {
+    id: new Promise<string>(() => {}),
+    update: () => {},
+    hold: async () => {},
+  };
   const client = {
+    startInteractiveJob: () => interactiveJob,
     onJobRun(listener: (run: ReturnType<typeof finishedRun>) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -306,6 +312,20 @@ test("rehome returns to rest and leaves the motors on", async () => {
   await home;
   expect(latest()?.text).toBe("Home. Motors on.");
   expect(robot.pilot.getSnapshot().power).toBeNull();
+});
+
+test("live steering reports every held direction and updates on release", async () => {
+  const actions: Exclude<Action, { kind: "grip" }>[] = [UP];
+  const finish = robot.pilot.hold("left", () => actions, STEP);
+  expect(left()?.busy?.actions).toEqual([UP]);
+  const forward: Action = { kind: "move", direction: "forward" };
+  actions.push(forward);
+  await vi.waitFor(() => expect(left()?.busy?.actions).toEqual([UP, forward]));
+  actions.shift();
+  await vi.waitFor(() => expect(left()?.busy?.actions).toEqual([forward]));
+  finish();
+  await vi.waitFor(() => expect(left()?.busy).toBeNull());
+  expect(latest()).toMatchObject({ tone: "note", text: "Live motion paused." });
 });
 
 test("turning off rehomes once before disabling in place", async () => {

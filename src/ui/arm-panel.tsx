@@ -80,7 +80,10 @@ export function ArmPanel({
   const ready = !quiet && !problem && !off;
 
   const key = (binding: KeyBinding) => {
-    const running = sameAction(busy?.action, binding.action);
+    const running =
+      sameAction(busy?.action, binding.action) ||
+      (busy?.actions?.some((action) => sameAction(action, binding.action)) ??
+        false);
     return (
       <Button
         key={binding.key}

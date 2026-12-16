@@ -157,3 +157,23 @@ export function heldTarget(
   }
   return pose;
 }
+
+/** Keep horizontal steering on its starting plane without exceeding the lead. */
+export function holdHeight(
+  target: Pose,
+  measuredPosition: Vector,
+  desiredHeight: number,
+  maximumLeadMeters: number,
+): Pose {
+  const offset: Vector = [
+    target.position[0] - measuredPosition[0],
+    target.position[1] - measuredPosition[1],
+    desiredHeight - measuredPosition[2],
+  ];
+  const length = Math.hypot(...offset);
+  const scale = length > maximumLeadMeters ? maximumLeadMeters / length : 1;
+  return {
+    ...target,
+    position: along(measuredPosition, offset, scale),
+  };
+}

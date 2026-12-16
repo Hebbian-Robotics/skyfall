@@ -6,9 +6,10 @@ import {
   useRobotModel,
 } from "@hebbian/so101-model/robot-model";
 import { Line } from "@react-three/drei/core/Line.js";
+import { OrbitControls } from "@react-three/drei/core/OrbitControls.js";
 import { Canvas, useThree } from "@react-three/fiber";
 import type { ArmState } from "hebbian-rua";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CanvasTexture, SRGBColorSpace } from "three";
 import { MOVES, type Mode } from "../motion/actions.js";
 import { along, radians, toVector, type Vector } from "../motion/geometry.js";
@@ -40,8 +41,7 @@ export interface ShownArm {
  * The measured robot from behind its right shoulder, with each move key drawn
  * where it takes the gripper.
  *
- * WHY: A wrist camera never shows the arm itself or which way is forward. The
- * view is fixed so the same direction always points the same way on screen.
+ * The initial view keeps the six movement directions distinct on screen.
  */
 export function RobotView({
   arms,
@@ -54,13 +54,13 @@ export function RobotView({
   floor: number;
   stepMillimeters: number;
 }) {
+  const [viewReset, setViewReset] = useState(0);
   const sideways = arms.map(({ arm }) => swingCenter(arm)[1]);
   const middle = (Math.max(...sideways) + Math.min(...sideways)) / 2;
   const spread = Math.max(...sideways) - Math.min(...sideways);
   return (
-    <div
+    <section
       className="relative h-full min-h-0 overflow-hidden rounded-xl border bg-card"
-      role="img"
       aria-label={arms
         .map(({ arm }) => {
           const tool = toVector(arm.tool?.position ?? [0, 0, 0]);
@@ -78,7 +78,12 @@ export function RobotView({
             up: [0, 0, 1],
           }}
         >
-          <FixedCamera middle={middle} spread={spread} floor={floor} />
+          <CameraControls
+            key={viewReset}
+            middle={middle}
+            spread={spread}
+            floor={floor}
+          />
           <hemisphereLight args={[0xffffff, 0xb9c2cf, 2.2]} />
           <directionalLight position={[-1, -2, 4]} intensity={1.6} />
           <gridHelper
@@ -98,11 +103,18 @@ export function RobotView({
           ))}
         </Canvas>
       </SceneErrorBoundary>
-    </div>
+      <button
+        type="button"
+        className="absolute right-2 top-2 rounded-md border bg-card px-2 py-1 text-xs"
+        onClick={() => setViewReset((previous) => previous + 1)}
+      >
+        Reset view
+      </button>
+    </section>
   );
 }
 
-function FixedCamera({
+function CameraControls({
   middle,
   spread,
   floor,
@@ -127,7 +139,12 @@ function FixedCamera({
     camera.lookAt(CENTER_FORWARD, middle, floor + CENTER_HEIGHT);
     invalidate();
   }, [camera, size, middle, spread, floor, invalidate]);
-  return null;
+  return (
+    <OrbitControls
+      target={[CENTER_FORWARD, middle, floor + CENTER_HEIGHT]}
+      enablePan={false}
+    />
+  );
 }
 
 function ArmModel({
