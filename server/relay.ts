@@ -14,7 +14,14 @@ export interface RelayOptions {
   authorities: () => readonly string[];
 }
 
-const FORWARDED_HEADERS = ["accept", "content-type", "last-event-id"];
+const FORWARDED_HEADERS = [
+  "accept",
+  "content-type",
+  "last-event-id",
+  "traceparent",
+  "tracestate",
+  "x-rua-run-cursor",
+];
 /** The page sends no others. Approving a recovery needs a person at the arm. */
 const COMMAND_KINDS = ["stop", "enable", "disable", "clear_fault"];
 const KEY_COOKIE = "skyfall_key";

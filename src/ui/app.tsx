@@ -114,6 +114,23 @@ export function App() {
           Skyfall
         </h1>
         <AddCamera />
+        {allOn && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={
+              !connected ||
+              power !== null ||
+              moving ||
+              shown.some(
+                ({ arm }) => arm.mode !== "holding" || quiet.includes(arm.arm),
+              )
+            }
+            onClick={() => void pilot.rehome(names)}
+          >
+            {power === "rehoming" ? "Rehoming…" : "Rehome"}
+          </Button>
+        )}
         <div className="ml-2 flex h-8 items-center gap-2.5 rounded-lg border bg-card px-3">
           <Switch
             id="motors"

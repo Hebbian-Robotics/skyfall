@@ -1,4 +1,4 @@
-import type { ArmState, Job, RuaClient } from "hebbian-rua";
+import type { ArmState, Job, JobRun, RuaClient } from "hebbian-rua";
 import { CommandRefusedError, newOperationId } from "hebbian-rua";
 import { armProblem, hasTorque } from "../robot/arms.js";
 import { type Action, actionName, type StepSize } from "./actions.js";
@@ -27,7 +27,12 @@ import {
 
 export type PilotClient = Pick<
   RuaClient,
-  "arm" | "getState" | "previewPoses" | "startJobExecution" | "waitForState"
+  | "arm"
+  | "onJobRun"
+  | "getState"
+  | "previewPoses"
+  | "startJobExecution"
+  | "waitForState"
 >;
 
 /**
@@ -49,7 +54,7 @@ export interface ArmActivity {
 
 export interface PilotSnapshot {
   arms: Readonly<Record<string, ArmActivity>>;
-  power: "turning on" | "turning off" | null;
+  power: "turning on" | "turning off" | "rehoming" | null;
 }
 
 type ArmAction = Job["steps"][number]["arms"][string];
@@ -224,6 +229,7 @@ export class Pilot {
         "This arm stopped reporting its position. Wait for it.",
       );
 
+    const started = performance.now();
     let command: ArmAction;
     let pose: Pose | null = null;
     let opening: number | null = null;
@@ -240,7 +246,6 @@ export class Pilot {
       command = { kind: "move", goal: solved.goal };
     }
 
-    const started = performance.now();
     const run = await this.#run(name, command, {
       purpose: `${describeAction(action, step)}, pressed in Skyfall.`,
       revision: arm.revision,
@@ -313,9 +318,40 @@ export class Pilot {
           },
         },
       );
-      const run = await job.wait();
-      await this.#settled(name);
-      return run;
+      interrupt.throwIfAborted();
+      const completion = new AbortController();
+      let unsubscribe = () => {};
+      const terminal = new Promise<JobRun>((resolve) => {
+        unsubscribe = this.#client.onJobRun((run) => {
+          if (run?.id !== job.id) return;
+          switch (run.phase.state) {
+            case "completed":
+            case "canceled":
+            case "stopped":
+              resolve(run);
+          }
+        });
+      });
+      try {
+        // The stream can finish the step before the HTTP reply comes back.
+        // Keep the HTTP waiter for missed events and stream reconnects.
+        const run = await Promise.race([
+          terminal,
+          job.wait({ signal: AbortSignal.any([interrupt, completion.signal]) }),
+        ]);
+        const current = this.#arm(name);
+        if (
+          command.kind === "rehome" ||
+          !current ||
+          current.revision === revision ||
+          current.mode === "moving"
+        )
+          await this.#settled(name);
+        return run;
+      } finally {
+        unsubscribe();
+        completion.abort();
+      }
     } finally {
       if (submitted) this.#jobs.delete(submitted);
     }
@@ -541,6 +577,35 @@ export class Pilot {
     this.#update({ power: null });
   }
 
+  async rehome(arms: readonly string[]): Promise<void> {
+    if (
+      this.#snapshot.power ||
+      arms.some((arm) => this.#snapshot.arms[arm]?.busy)
+    )
+      return;
+    const interrupt = this.#interrupt.signal;
+    this.#update({ power: "rehoming" });
+    try {
+      for (const arm of arms) {
+        if (interrupt.aborted) break;
+        const result = await this.#attempt(
+          arm,
+          "Could not rehome",
+          async () => {
+            const state = this.#arm(arm);
+            if (state?.mode !== "holding" || !this.#isCurrent(arm))
+              throw new Error("Wait for live feedback with the arm holding.");
+            await this.#rest(state, interrupt);
+            return "Home. Motors on.";
+          },
+        );
+        if (result !== "done") break;
+      }
+    } finally {
+      this.#update({ power: null });
+    }
+  }
+
   async #rest(arm: ArmState, interrupt: AbortSignal): Promise<void> {
     this.#setArm(arm.arm, {
       busy: { action: null, text: "Returning to rest" },
@@ -549,7 +614,7 @@ export class Pilot {
       arm.arm,
       { kind: "rehome" },
       {
-        purpose: "Return to rest before turning the motors off.",
+        purpose: "Return to the home position.",
         revision: arm.revision,
         interrupt,
       },

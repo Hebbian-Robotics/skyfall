@@ -22,7 +22,12 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
   const stop = vi.fn(async (): Promise<unknown> => ({ status: "accepted" }));
   const waitForState = vi.fn(async () => ({}));
   const cancel = vi.fn(async () => {});
+  const listeners = new Set<(run: ReturnType<typeof finishedRun>) => void>();
   const client = {
+    onJobRun(listener: (run: ReturnType<typeof finishedRun>) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     getState: () => ({ arms: [arm] }) as unknown as RobotState,
     waitForState,
     arm: () => ({ stop }),
@@ -66,10 +71,12 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
       await delivered;
       // RUA turns away a job whose cancellation arrived first.
       if (!canceled) started.push({ job, options });
-      return { wait: () => ended };
+      return { id: "active", wait: () => ended };
     },
   };
   return {
+    listeners,
+    arm,
     pilot: new Pilot(client as unknown as PilotClient, () => reporting),
     started,
     stop,
@@ -289,4 +296,32 @@ test("a stop that does not get through says to cut the power", async () => {
     tone: "problem",
     text: expect.stringMatching(/power cutoff/),
   });
+});
+
+test("a matching terminal event and fresh feedback release the keys without waiting for HTTP", async () => {
+  const press = robot.pilot.press("left", UP, STEP);
+  await running();
+  robot.arm.revision++;
+  for (const listener of robot.listeners)
+    listener({ ...finishedRun(), id: "other" });
+  await tick();
+  expect(left()?.busy).not.toBeNull();
+  for (const listener of robot.listeners)
+    listener({ ...finishedRun(), id: "active" });
+  await press;
+  expect(left()?.busy).toBeNull();
+  expect(robot.listeners.size).toBe(0);
+  expect(robot.waitForState).not.toHaveBeenCalled();
+});
+
+test("rehome returns to rest and leaves the motors on", async () => {
+  const home = robot.pilot.rehome(["left"]);
+  await running();
+  expect(robot.started[0]?.job).toMatchObject({
+    steps: [{ arms: { left: { kind: "rehome" } } }],
+  });
+  robot.finish();
+  await home;
+  expect(latest()?.text).toBe("Home. Motors on.");
+  expect(robot.pilot.getSnapshot().power).toBeNull();
 });
