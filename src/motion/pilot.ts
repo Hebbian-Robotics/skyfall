@@ -108,7 +108,12 @@ export class Pilot {
   #jobs = new Set<{ arm: string; cancel: () => Promise<void> }>();
   #interactive = new Map<
     string,
-    { job: InteractiveJob; stopGesture: () => void; unsubscribe: () => void }
+    {
+      job: InteractiveJob;
+      releasing?: boolean;
+      stopGesture: () => void;
+      unsubscribe: () => void;
+    }
   >();
   #stops = 0;
   #reports = 0;
@@ -227,10 +232,12 @@ export class Pilot {
     const entry = this.#interactive.get(name);
     if (!entry) return;
     entry.stopGesture();
+    entry.releasing = true;
+    await entry.job.finish();
+    if (this.#interactive.get(name) !== entry) return;
     entry.unsubscribe();
     this.#interactive.delete(name);
     this.#setArm(name, { interactive: false });
-    await entry.job.finish();
   }
 
   async release(arms: readonly string[]) {
@@ -278,6 +285,11 @@ export class Pilot {
     };
     let ended = false;
     let active = this.#interactive.get(name);
+    if (active?.releasing) {
+      this.#setArm(name, { busy: null });
+      report("Retry Release control before steering again.");
+      return () => {};
+    }
     if (!active) {
       const forget = () => {
         if (this.#interactive.get(name) !== active) return;
