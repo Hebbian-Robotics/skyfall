@@ -237,8 +237,8 @@ function Cameras({
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-picture max-lg:h-[60vw] max-lg:flex-none">
         {!hasRobot ? (
           <Empty title="No robot yet">
-            Start the RUA server, or point HEBBIAN_RUA_SERVER_URL at one and
-            restart Skyfall. This page connects by itself.
+            Waiting for the robot to answer. Check that RUA is running and your
+            sign-in still works. This page connects by itself.
           </Empty>
         ) : main ? (
           <>

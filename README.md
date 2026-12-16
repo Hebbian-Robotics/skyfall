@@ -17,7 +17,7 @@ plans and checks every movement.
 ## Start
 
 You need Node 22.22 or newer, [pnpm](https://pnpm.io) and a running RUA server,
-version 0.2.3.
+version 0.2.4.
 
 ```sh
 pnpm install
@@ -29,10 +29,29 @@ Open the link it prints. The link holds a key that changes every time Skyfall
 starts, so finding the port is not enough to send commands through it. RUA's own
 port is separate, and open to local programs unless the server asks for a token.
 
-Copy `.env.example` to `.env` if your RUA server is
-not on `http://127.0.0.1:8792`, or if it needs a token.
+### Use a robot on RUA Cloud
 
-No robot at hand? Run RUA's
+Install the [RUA CLI](https://github.com/Hebbian-Robotics/rua/blob/main/cli/README.md#install-and-run-the-cli),
+sign in once and look up the robots you can use:
+
+```sh
+rua auth login
+rua arms robots
+```
+
+Then start Skyfall with one of them, by ID, alias or location:
+
+```sh
+pnpm start --api-url https://api.hebbianrobotics.com --robot picker
+```
+
+Skyfall uses the CLI's saved sign-in and renews it by itself. With a single robot
+you can leave out `--robot`. Each page drives one robot. To keep these choices,
+copy `.env.example` to `.env`.
+
+### No robot at hand?
+
+Run RUA's
 [simulation](https://github.com/Hebbian-Robotics/rua/blob/main/docs/simulation.md).
 
 ## Hand it to an agent

@@ -2,14 +2,14 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { createRelay, parseServerUrl } from "../server/relay.js";
+import { createRelay } from "../server/relay.js";
 
 const HOST = "127.0.0.1:8795";
 const STOP = JSON.stringify({ arm: "left", command: { kind: "stop" } });
 let robot: Server;
 let received: Pick<IncomingMessage, "method" | "url" | "headers">[] = [];
 let bodies: string[] = [];
-let serverUrl: URL;
+let robotUrl: URL;
 
 beforeAll(async () => {
   robot = createServer(async (request, response) => {
@@ -19,7 +19,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => robot.listen(0, "127.0.0.1", resolve));
   const { port } = robot.address() as AddressInfo;
-  serverUrl = new URL(`http://127.0.0.1:${port}/controllers/one/`);
+  robotUrl = new URL(`http://127.0.0.1:${port}/v1/robots/one`);
 });
 afterAll(() => robot.close());
 beforeEach(() => {
@@ -34,8 +34,8 @@ function ask(
   key?: string,
 ) {
   const relay = createRelay({
-    serverUrl,
-    token,
+    robotUrl,
+    token: token === undefined ? undefined : async () => token,
     key,
     authorities: () => [HOST],
   });
@@ -53,7 +53,7 @@ test("passes the page's own command on, with the token added", async () => {
   );
   expect(response.status).toBe(200);
   expect(received).toHaveLength(1);
-  expect(received[0]?.url).toBe("/controllers/one/commands");
+  expect(received[0]?.url).toBe("/v1/robots/one/commands");
   expect(received[0]?.headers.authorization).toBe("Bearer secret");
 });
 
@@ -80,13 +80,13 @@ test("forwards only the routes the page needs", async () => {
   expect((await ask("/rua/recordings")).status).toBe(404);
   expect((await ask("/rua/cameras", { method: "POST" })).status).toBe(404);
   expect(received.map(({ url }) => url)).toEqual([
-    "/controllers/one/model/left/robot.urdf",
+    "/v1/robots/one/model/left/robot.urdf",
   ]);
 });
 
 test("says so when the robot server is away", async () => {
   const relay = createRelay({
-    serverUrl: new URL("http://127.0.0.1:1"),
+    robotUrl: new URL("http://127.0.0.1:1"),
     authorities: () => [HOST],
   });
   const response = await relay.request(`http://${HOST}/rua/cameras`, {
@@ -95,14 +95,18 @@ test("says so when the robot server is away", async () => {
   expect(response.status).toBe(502);
 });
 
-test("never sends a token in the clear to another computer", () => {
-  expect(() => parseServerUrl("http://robot.example", "secret")).toThrow(
-    /https/,
-  );
-  expect(parseServerUrl("https://robot.example", "secret").host).toBe(
-    "robot.example",
-  );
-  expect(parseServerUrl("http://localhost:8792", "secret").port).toBe("8792");
+test("sends nothing without a token when the sign-in has ended", async () => {
+  const relay = createRelay({
+    robotUrl,
+    token: () => Promise.reject(new Error("Run: rua auth login")),
+    authorities: () => [HOST],
+  });
+  const response = await relay.request(`http://${HOST}/rua/cameras`, {
+    headers: { host: HOST },
+  });
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ detail: "Run: rua auth login" });
+  expect(received).toHaveLength(0);
 });
 
 test("passes a command on unchanged", async () => {

@@ -4,10 +4,10 @@ import { getCookie, setCookie } from "hono/cookie";
 import { proxy } from "hono/proxy";
 
 export interface RelayOptions {
-  /** The RUA server, or a controller URL behind a gateway. May carry a path prefix. */
-  serverUrl: URL;
+  /** The robot's own URL at the RUA API, such as `…/v1/robots/{id}`. */
+  robotUrl: URL;
   /** Kept here so the page, and the agent looking at it, never sees it. */
-  token?: string | undefined;
+  token?: (() => Promise<string>) | undefined;
   /** Opens the site. Only the link printed at startup carries it. */
   key?: string | undefined;
   /** The `host:port` values this site is opened on. */
@@ -18,26 +18,6 @@ const FORWARDED_HEADERS = ["accept", "content-type", "last-event-id"];
 /** The page sends no others. Approving a recovery needs a person at the arm. */
 const COMMAND_KINDS = ["stop", "enable", "disable", "clear_fault"];
 const KEY_COOKIE = "skyfall_key";
-const LOOPBACK_NAMES = ["127.0.0.1", "localhost", "[::1]"];
-
-function isLoopback(url: URL): boolean {
-  return LOOPBACK_NAMES.includes(url.hostname);
-}
-
-export function parseServerUrl(value: string, token?: string): URL {
-  const url = URL.parse(value);
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
-    throw new Error("HEBBIAN_RUA_SERVER_URL must be an http or https URL.");
-  if (token !== undefined) {
-    if (!/^[A-Za-z0-9._~+/-]+=*$/.test(token))
-      throw new Error("RUA_API_TOKEN must contain a valid bearer token.");
-    if (url.protocol !== "https:" && !isLoopback(url))
-      throw new Error(
-        "RUA_API_TOKEN needs an https server URL, or a server on this machine.",
-      );
-  }
-  return url;
-}
 
 function isKey(value: string | undefined, key: string): boolean {
   const given = Buffer.from(value ?? "");
@@ -54,7 +34,7 @@ function isKey(value: string | undefined, key: string): boolean {
  * this computer can send any header they like, so they need the key as well.
  */
 export function createRelay({
-  serverUrl,
+  robotUrl,
   token,
   key,
   authorities,
@@ -94,7 +74,7 @@ export function createRelay({
 
   async function forward(context: Context): Promise<Response> {
     const incoming = new URL(context.req.url);
-    const target = new URL(serverUrl);
+    const target = new URL(robotUrl);
     const path = incoming.pathname.slice("/rua".length);
     target.pathname = `${target.pathname.replace(/\/+$/, "")}${path}`;
     target.search = incoming.search;
@@ -103,7 +83,14 @@ export function createRelay({
       const value = context.req.header(name);
       if (value !== undefined) headers.set(name, value);
     }
-    if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
+    if (token !== undefined) {
+      try {
+        headers.set("Authorization", `Bearer ${await token()}`);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return context.json({ detail }, 502);
+      }
+    }
     try {
       return await proxy(target, {
         raw: context.req.raw,

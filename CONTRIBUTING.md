@@ -7,7 +7,7 @@ hardware, what in simulation and what not at all.
 
 | Folder               | What it does                                                |
 | -------------------- | ----------------------------------------------------------- |
-| `server/`            | Serves the page and relays a short list of RUA routes       |
+| `server/`            | Finds the robot, serves the page, relays a few RUA routes   |
 | `src/motion/`        | Turns a press into one checked step and a sentence about it |
 | `src/robot/`         | Live robot state                                            |
 | `src/cameras/`       | LiveKit rooms, snapshots and adding cameras                 |
