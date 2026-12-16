@@ -20,6 +20,12 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
   let delivered = Promise.resolve();
   let finish: (outcome?: string) => void = () => {};
   const stop = vi.fn(async (): Promise<unknown> => ({ status: "accepted" }));
+  const disable = vi.fn(
+    async (): Promise<unknown> => ({
+      status: "accepted",
+      records: [],
+    }),
+  );
   const waitForState = vi.fn(async () => ({}));
   const cancel = vi.fn(async () => {});
   const listeners = new Set<(run: ReturnType<typeof finishedRun>) => void>();
@@ -30,7 +36,7 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     },
     getState: () => ({ arms: [arm] }) as unknown as RobotState,
     waitForState,
-    arm: () => ({ stop }),
+    arm: () => ({ stop, disable }),
     startJobExecution: async (
       job: unknown,
       _purpose: string,
@@ -59,6 +65,7 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     pilot: new Pilot(client as unknown as PilotClient, () => reporting),
     started,
     stop,
+    disable,
     cancel,
     waitForState,
     finish: (outcome?: string) => finish(outcome),
@@ -299,4 +306,31 @@ test("rehome returns to rest and leaves the motors on", async () => {
   await home;
   expect(latest()?.text).toBe("Home. Motors on.");
   expect(robot.pilot.getSnapshot().power).toBeNull();
+});
+
+test("turning off rehomes once before disabling in place", async () => {
+  const turningOff = robot.pilot.turnOff(["left"]);
+  await running();
+  expect(robot.started[0]?.job).toMatchObject({
+    steps: [{ arms: { left: { kind: "rehome" } } }],
+  });
+  expect(robot.disable).not.toHaveBeenCalled();
+  robot.finish();
+  await turningOff;
+  expect(robot.started).toHaveLength(1);
+  expect(robot.disable).toHaveBeenCalledExactlyOnceWith({ immediately: true });
+  expect(latest()?.text).toBe("Motors off.");
+});
+
+test("a failed return to rest leaves the motors on", async () => {
+  robot.refuse("blocked", "Return to rest refused.");
+  await robot.pilot.turnOff(["left"]);
+  expect(robot.disable).not.toHaveBeenCalled();
+  expect(left()?.restFailed).toBe(true);
+});
+
+test("turning off in place skips returning to rest", async () => {
+  await robot.pilot.turnOff(["left"], { inPlace: true });
+  expect(robot.started).toHaveLength(0);
+  expect(robot.disable).toHaveBeenCalledExactlyOnceWith({ immediately: true });
 });

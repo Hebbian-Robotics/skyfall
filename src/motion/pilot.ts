@@ -714,7 +714,9 @@ export class Pilot {
     const control = this.#client.arm(arm);
     const answer = await {
       enable: () => control.enable(),
-      disable: () => control.disable(),
+      // ROBOT-SAFETY: turnOff has already returned the arm to rest, unless
+      // the user explicitly chose to turn it off in place.
+      disable: () => control.disable({ immediately: true }),
       clear_fault: () => control.clearFault(),
     }[command]();
     if (answer.status === "refused")
