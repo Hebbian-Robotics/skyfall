@@ -79,6 +79,43 @@ export function createRelay({
       return next();
     });
 
+  // The browser talks to localhost. Only the relay measures the remote hop.
+  let inFlightTimings = 0;
+  async function reportTiming(
+    parent: string,
+    elapsed: number,
+    authorization: string | null,
+  ) {
+    if (
+      inFlightTimings >= 4 ||
+      process.env.OTEL_SDK_DISABLED?.toLowerCase() === "true" ||
+      process.env.OTEL_TRACES_EXPORTER === "none"
+    )
+      return;
+    inFlightTimings++;
+    try {
+      const headers = new Headers({
+        traceparent: parent,
+        "content-type": "application/json",
+      });
+      if (authorization) headers.set("authorization", authorization);
+      const result = await fetch(new URL("/v1/client-timings", robotUrl), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          elapsed_ms: Math.min(600000, Math.round(elapsed)),
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(2000),
+      });
+      await result.body?.cancel();
+    } catch {
+      // A dropped timing must never interrupt controls.
+    } finally {
+      inFlightTimings--;
+    }
+  }
+
   async function forward(context: Context): Promise<Response> {
     const incoming = new URL(context.req.url);
     const target = new URL(robotUrl);
@@ -99,11 +136,22 @@ export function createRelay({
       }
     }
     try {
-      return await proxy(target, {
+      const started = performance.now();
+      const response = await proxy(target, {
         raw: context.req.raw,
         headers,
         redirect: token === undefined ? "manual" : "error",
       });
+      const parent = response.headers.get("x-rua-timing-parent");
+      if (parent && /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/.test(parent)) {
+        response.headers.delete("x-rua-timing-parent");
+        void reportTiming(
+          parent,
+          performance.now() - started,
+          headers.get("authorization"),
+        );
+      }
+      return response;
     } catch {
       return context.json({ detail: "The RUA server did not answer." }, 502);
     }

@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createRelay } from "../server/relay.js";
 
 const HOST = "127.0.0.1:8795";
@@ -15,6 +15,11 @@ beforeAll(async () => {
   robot = createServer(async (request, response) => {
     received.push(request);
     bodies.push(await text(request));
+    if (request.url?.endsWith("/instance"))
+      response.setHeader(
+        "x-rua-timing-parent",
+        "00-1234567890abcdef1234567890abcdef-0123456789abcdef-01",
+      );
     response.setHeader("content-type", "application/json").end('{"ok":true}');
   });
   await new Promise<void>((resolve) => robot.listen(0, "127.0.0.1", resolve));
@@ -136,4 +141,16 @@ test("the printed link opens the site, and nothing else does", async () => {
   const response = await open("/rua/events", cookie.split(";")[0]);
   expect(response.status).toBe(200);
   expect(received[0]?.headers.cookie).toBeUndefined();
+});
+
+test("the relay reports the remote hop once when the server requests timing", async () => {
+  const response = await ask("/rua/instance", {}, "test-token");
+  expect(response.status).toBe(200);
+  expect(response.headers.has("x-rua-timing-parent")).toBe(false);
+  await vi.waitFor(() => expect(bodies).toHaveLength(2));
+  expect(received[1]?.url).toBe("/v1/client-timings");
+  expect(received[1]?.headers.authorization).toBe("Bearer test-token");
+  expect(JSON.parse(bodies[1] ?? "")).toEqual({
+    elapsed_ms: expect.any(Number),
+  });
 });

@@ -114,3 +114,9 @@ pnpm check   # lint, types, unused code and tests
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Request timing
+
+When the connected RUA server requests timing, the local relay reports how
+many milliseconds it took to receive response headers from that server.
+Set `OTEL_SDK_DISABLED=true` in the relay's environment to opt out.
