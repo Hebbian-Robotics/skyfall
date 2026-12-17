@@ -61,7 +61,8 @@ Run RUA's
 3. Give the agent its goal, such as "put the orange block in the tray". The page
    shows the keys.
 
-The agent can switch the motors on and off itself. Switching them off takes each
+**Connect & Enable** joins the robot or starts a recorded session.
+**Disable & Disconnect** takes each
 arm back to where it was switched on first. If that fails, the page offers **Turn
 off here, arm drops**.
 

@@ -38,6 +38,7 @@ type ArmPanelProps = {
   onMode: (mode: Mode) => void;
   activity: ArmActivity | undefined;
   /** The arm stopped reporting, so what the page shows of it may be old. */
+  joined: boolean;
   quiet: boolean;
   onPress: (action: Action) => void;
   onClearFault: () => void;
@@ -58,6 +59,7 @@ export function ArmPanel({
   mode,
   onMode,
   activity,
+  joined,
   quiet,
   onPress,
   onClearFault,
@@ -76,8 +78,10 @@ export function ArmPanel({
         ? "Off"
         : moving
           ? "Moving"
-          : "Ready";
-  const ready = !quiet && !problem && !off;
+          : joined
+            ? "Ready"
+            : "Preview";
+  const ready = joined && !quiet && !problem && !off;
 
   const key = (binding: KeyBinding) => {
     const running =

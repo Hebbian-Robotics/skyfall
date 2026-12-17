@@ -16,6 +16,8 @@ import { gripTarget, heldTarget, holdHeight, type Pose } from "./targets.js";
 
 export type PilotClient = Pick<
   RuaClient,
+  | "connectToRobot"
+  | "disconnectFromRobot"
   | "startInteractiveJob"
   | "arm"
   | "onJobRun"
@@ -688,17 +690,28 @@ export class Pilot {
   async turnOn(arms: readonly string[]): Promise<void> {
     if (this.#snapshot.power) return;
     this.#update({ power: "turning on" });
-    await Promise.all(
-      arms.map((arm) =>
-        this.#attempt(arm, "Motors did not turn on", async () => {
-          const state = this.#arm(arm);
-          if (state && hasTorque(state)) return null;
-          await this.#command(arm, "enable");
-          return "Motors on. Holding still.";
-        }),
-      ),
-    );
-    this.#update({ power: null });
+    const interrupt = this.#interrupt.signal;
+    try {
+      await this.#client.connectToRobot({ client: "Skyfall" });
+      if (interrupt.aborted) return;
+      const results = await Promise.all(
+        arms.map((arm) =>
+          this.#attempt(arm, "Motors did not turn on", async () => {
+            const state = this.#arm(arm);
+            if (state && hasTorque(state)) return null;
+            await this.#command(arm, "enable");
+            return "Motors on. Holding still.";
+          }),
+        ),
+      );
+      if (results.every((result) => result === "failed"))
+        await this.#client.disconnectFromRobot();
+    } catch (error) {
+      for (const arm of arms)
+        this.#say(arm, { tone: "problem", text: message(error) });
+    } finally {
+      this.#update({ power: null });
+    }
   }
 
   /**
@@ -713,6 +726,7 @@ export class Pilot {
     if (arms.some((arm) => this.#snapshot.arms[arm]?.busy)) return;
     const interrupt = this.#interrupt.signal;
     this.#update({ power: "turning off" });
+    let failed = false;
     // ROBOT-SAFETY: One arm at a time, so they do not cross on the way back.
     for (const arm of arms) {
       if (interrupt.aborted) break;
@@ -726,10 +740,33 @@ export class Pilot {
         await this.#command(arm, "disable");
         return "Motors off.";
       });
+      if (result !== "done") failed = true;
       if (result === "failed" && !inPlace)
         this.#setArm(arm, { restFailed: true });
     }
-    this.#update({ power: null });
+    try {
+      if (!failed && !interrupt.aborted) {
+        await this.#client.waitForState(
+          (state) =>
+            arms.every((name) =>
+              state.arms.some(
+                (arm) => arm.arm === name && arm.mode === "disabled",
+              ),
+            ),
+          { fresh: true, timeoutMilliseconds: 5000 },
+        );
+        if (!this.#client.getState()?.arms.some(hasTorque))
+          await this.#client.disconnectFromRobot();
+      }
+    } catch (error) {
+      for (const arm of arms)
+        this.#say(arm, {
+          tone: "problem",
+          text: `Could not confirm shutdown and disconnect. ${message(error)}`,
+        });
+    } finally {
+      this.#update({ power: null });
+    }
   }
 
   async rehome(arms: readonly string[]): Promise<void> {

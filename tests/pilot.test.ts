@@ -35,7 +35,12 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     hold: vi.fn(async () => {}),
     finish: vi.fn(async () => {}),
   };
+  const connectToRobot = vi.fn(async () => {});
+  const disconnectFromRobot = vi.fn(async () => {});
+  const enable = vi.fn(async () => ({ status: "accepted", records: [] }));
   const client = {
+    connectToRobot,
+    disconnectFromRobot,
     startInteractiveJob: vi.fn(() => interactiveJob),
     onJobRun(listener: (run: ReturnType<typeof finishedRun>) => void) {
       listeners.add(listener);
@@ -43,7 +48,7 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
     },
     getState: () => ({ arms: [arm] }) as unknown as RobotState,
     waitForState,
-    arm: () => ({ stop, disable }),
+    arm: () => ({ stop, disable, enable }),
     startJobExecution: async (
       job: unknown,
       _purpose: string,
@@ -68,6 +73,9 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
   };
   return {
     listeners,
+    connectToRobot,
+    disconnectFromRobot,
+    enable,
     interactiveJob,
     start: client.startInteractiveJob,
     arm,
@@ -342,6 +350,16 @@ test("live steering reports every held direction and updates on release", async 
   expect(latest()).toMatchObject({ tone: "note", text: "Live motion paused." });
 });
 
+test("an unavailable session prevents enabling", async () => {
+  robot.arm.mode = "disabled";
+  robot.connectToRobot.mockRejectedValueOnce(
+    new Error("Recording unavailable"),
+  );
+  await robot.pilot.turnOn(["left"]);
+  expect(robot.enable).not.toHaveBeenCalled();
+  expect(latest()?.text).toContain("Recording unavailable");
+});
+
 test("turning off rehomes once before disabling in place", async () => {
   const turningOff = robot.pilot.turnOff(["left"]);
   await running();
@@ -349,8 +367,13 @@ test("turning off rehomes once before disabling in place", async () => {
     steps: [{ arms: { left: { kind: "rehome" } } }],
   });
   expect(robot.disable).not.toHaveBeenCalled();
+  robot.waitForState.mockImplementationOnce(async () => {
+    robot.arm.mode = "disabled";
+    return {};
+  });
   robot.finish();
   await turningOff;
+  expect(robot.disconnectFromRobot).toHaveBeenCalledOnce();
   expect(robot.started).toHaveLength(1);
   expect(robot.disable).toHaveBeenCalledExactlyOnceWith({ immediately: true });
   expect(latest()?.text).toBe("Motors off.");
@@ -361,6 +384,7 @@ test("a failed return to rest leaves the motors on", async () => {
   await robot.pilot.turnOff(["left"]);
   expect(robot.disable).not.toHaveBeenCalled();
   expect(left()?.restFailed).toBe(true);
+  expect(robot.disconnectFromRobot).not.toHaveBeenCalled();
 });
 
 test("turning off in place skips returning to rest", async () => {

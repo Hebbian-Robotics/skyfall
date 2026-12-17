@@ -3,8 +3,6 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { AddCamera } from "../cameras/add-camera.js";
 import { useCameras } from "../cameras/camera-provider.js";
 import { CameraView } from "../cameras/camera-view.js";
@@ -21,7 +19,7 @@ import { Segments } from "./segments.js";
 const SIDES: readonly Side[] = ["left", "right"];
 
 export function App() {
-  const { state: robot, connected, quiet, connectionError } = useRobot();
+  const { state: robot, connected, quiet, joined } = useRobot();
   const { feeds } = useCameras();
   const { arms: activity, power } = usePilot();
   const [chosen, setChosen] = useState<Partial<Record<Side, string>>>({});
@@ -59,6 +57,7 @@ export function App() {
       case "stop":
         return stop();
       case "press":
+        if (!joined) return;
         if (request.action.kind === "grip")
           return void pilot.press(request.arm, request.action, step);
         return void held.press(
@@ -110,19 +109,23 @@ export function App() {
 
   const allOn = shown.length > 0 && shown.every(({ arm }) => hasTorque(arm));
   const moving = names.some((name) => activity[name]?.busy);
+  const disable =
+    joined &&
+    (shown.some(({ arm }) => hasTorque(arm)) ||
+      shown.every(({ arm }) => arm.mode === "disabled"));
   const powerText = !connected
-    ? (connectionError ?? "No contact")
+    ? "No contact"
     : power === "turning on"
-      ? "Turning on"
+      ? "Connecting…"
       : power === "turning off"
-        ? "Returning to rest"
-        : allOn
-          ? "Motors on"
-          : shown.some(({ arm }) => arm.mode === "disconnected")
-            ? "Motors unknown"
-            : shown.some(({ arm }) => hasTorque(arm))
-              ? "Some motors off"
-              : "Motors off";
+        ? "Returning to rest…"
+        : disable
+          ? shown.every(({ arm }) => arm.mode === "disabled")
+            ? "Disconnect"
+            : "Disable & Disconnect"
+          : !joined && allOn
+            ? "Connect"
+            : "Connect & Enable";
 
   const twoArms = shown.length > 1;
   const robotView = robot && shown.length > 0 && (
@@ -151,7 +154,7 @@ export function App() {
             Release control
           </Button>
         )}
-        {allOn && (
+        {joined && allOn && (
           <Button
             variant="outline"
             size="sm"
@@ -168,19 +171,16 @@ export function App() {
             {power === "rehoming" ? "Rehoming…" : "Rehome"}
           </Button>
         )}
-        <div className="ml-2 flex h-8 items-center gap-2.5 rounded-lg border bg-card px-3">
-          <Switch
-            id="motors"
-            checked={allOn}
-            disabled={!connected || power !== null || moving}
-            onCheckedChange={() =>
-              void (allOn ? pilot.turnOff(names) : pilot.turnOn(names))
-            }
-          />
-          <Label htmlFor="motors" data-testid="power">
-            {powerText}
-          </Label>
-        </div>
+        <Button
+          data-testid="power"
+          size="sm"
+          disabled={!connected || !names.length || power !== null || moving}
+          onClick={() =>
+            void (disable ? pilot.turnOff(names) : pilot.turnOn(names))
+          }
+        >
+          {powerText}
+        </Button>
       </header>
       <div
         className={cn(
@@ -237,6 +237,7 @@ export function App() {
                       setModes((previous) => ({ ...previous, [side]: next }))
                     }
                     activity={activity[arm.arm]}
+                    joined={joined}
                     quiet={
                       !connected || (hasTorque(arm) && quiet.includes(arm.arm))
                     }
