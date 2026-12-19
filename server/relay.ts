@@ -184,7 +184,7 @@ export function createRelay({
   relay.get("/rua/cameras/:name", forward);
   relay.get("/rua/model/*", forward);
   relay.get("/rua/media/access-token", forward);
-  relay.post("/rua/media/phone-invites", forward);
+  relay.post("/rua/media/camera-invites", forward);
   relay.all("/rua/*", (context) =>
     context.json({ detail: "Skyfall does not forward this route." }, 404),
   );
