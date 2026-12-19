@@ -197,8 +197,8 @@ importers:
         specifier: ^0.5.2
         version: 0.5.2
       hebbian-rua:
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.0
+        version: 0.3.0
       hono:
         specifier: ^5.0.2
         version: 5.0.2
@@ -1889,8 +1889,8 @@ packages:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
 
-  hebbian-rua@0.2.5:
-    resolution: {integrity: sha512-AgNBZjG0l+iOlktL/8OrRqHU82zKDmBiG7KQBEkJm5KXaHfe3ukdDRCp00xKUvRtoBRZQXEWEzk+qDeQC94sBw==}
+  hebbian-rua@0.3.0:
+    resolution: {integrity: sha512-DiuWGCCOX0hyVthaZ2NJX78zSppuxYfD2DJ90CjffRbw/Im9RLkxq1kuVaALMx2qrAI3t+lWYQgKE7IZEcJquA==}
 
   hls.js@1.7.5:
     resolution: {integrity: sha512-QeE7+eC4fQ5LoeUbfg86tf6M5Nr9LMPMtRCRN42SsKM7AAKGjNULFFlWfKlNZDtBbFBmwQ8VM/pKIcx7TvNE5g==}
@@ -4214,7 +4214,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  hebbian-rua@0.2.5:
+  hebbian-rua@0.3.0:
     dependencies:
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)

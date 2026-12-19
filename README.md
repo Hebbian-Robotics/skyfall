@@ -17,7 +17,7 @@ plans and checks every movement.
 ## Start
 
 You need Node 22.22 or newer, [pnpm](https://pnpm.io) and a running RUA server,
-version 0.2.5.
+version 0.3.0.
 
 ```sh
 pnpm install

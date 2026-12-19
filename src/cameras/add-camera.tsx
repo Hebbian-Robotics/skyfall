@@ -55,7 +55,7 @@ function InviteForm() {
         .trim()
         .toLowerCase()
         .replaceAll(/[\s-]+/g, "_");
-      return ruaHttp.phoneInvite(label);
+      return ruaHttp.cameraInvite(label);
     },
   });
   if (invite.data) {
