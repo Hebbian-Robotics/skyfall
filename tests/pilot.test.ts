@@ -484,3 +484,28 @@ test("forward holds and separated taps preserve height through sag until release
     vi.useRealTimers();
   }
 });
+
+test("translation leaves orientation free except while steering a turn", async () => {
+  vi.useFakeTimers();
+  try {
+    const actions: Exclude<Action, { kind: "grip" }>[] = [
+      { kind: "move", direction: "forward" },
+    ];
+    const latestTarget = () =>
+      robot.interactiveJob.update.mock.calls.at(-1)?.[0];
+    const release = robot.pilot.hold("left", () => actions, STEP);
+    expect(latestTarget()).toEqual({ position: expect.any(Array) });
+    actions.push({ kind: "turn", direction: "tilt up" });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(latestTarget()).toMatchObject({
+      orientation: { kind: "quaternion" },
+    });
+    actions.pop();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(latestTarget()).toEqual({ position: expect.any(Array) });
+    release();
+    await robot.pilot.release(["left"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

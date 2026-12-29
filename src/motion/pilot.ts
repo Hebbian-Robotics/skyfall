@@ -109,7 +109,8 @@ export class Pilot {
     {
       job: InteractiveJob;
       revision: number;
-      target: Pose;
+      targetPosition: Pose["position"];
+      targetRotation?: Pose["quaternion"] | undefined;
       settlingTap: boolean;
       idleTimer?: ReturnType<typeof setTimeout> | undefined;
       pause?: () => void;
@@ -325,7 +326,7 @@ export class Pilot {
       });
       active = {
         job,
-        target: this.#start(arm),
+        targetPosition: this.#start(arm).position,
         settlingTap: false,
         revision: arm.revision,
         stopGesture: () => {},
@@ -431,21 +432,39 @@ export class Pilot {
         this.#setArm(name, {
           busy: { action: null, actions: currentActions, text: "Steering" },
         });
-      const target = heldTarget(current, entry.target, currentActions, lead, {
-        measured: measured.position,
-        meters: MAX_LEAD_MM / 1000,
-      });
-      const quaternion = new Rotation(...measured.quaternion)
-        .rotateTowards(
-          new Rotation(...target.quaternion),
-          (MAX_LEAD_DEGREES * Math.PI) / 180,
-        )
-        .toArray();
-      motion.update({
-        position: target.position,
-        orientation: { kind: "quaternion", quaternion },
-      });
-      entry.target = { position: target.position, quaternion };
+      // WHY: Let IK favor the current orientation during translation. When
+      // the next turn begins, start from the orientation the arm reached.
+      const target = heldTarget(
+        current,
+        {
+          position: entry.targetPosition,
+          quaternion: entry.targetRotation ?? measured.quaternion,
+        },
+        currentActions,
+        lead,
+        {
+          measured: measured.position,
+          meters: MAX_LEAD_MM / 1000,
+        },
+      );
+      const position = target.position;
+      if (currentActions.some((action) => action.kind === "turn")) {
+        const quaternion = new Rotation(...measured.quaternion)
+          .rotateTowards(
+            new Rotation(...target.quaternion),
+            (MAX_LEAD_DEGREES * Math.PI) / 180,
+          )
+          .toArray();
+        motion.update({
+          position,
+          orientation: { kind: "quaternion", quaternion },
+        });
+        entry.targetRotation = quaternion;
+      } else {
+        motion.update({ position });
+        entry.targetRotation = undefined;
+      }
+      entry.targetPosition = position;
       sentTarget = true;
     };
     function update() {
