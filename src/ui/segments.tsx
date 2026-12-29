@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 
 /** Pick exactly one. */
 export function Segments<Value extends string>({

@@ -102,14 +102,17 @@ test("no key does two things", () => {
 test("arms get the keys on the side where they stand", () => {
   const at = (arm: string, y: number) =>
     armState({
-      arm,
+      control_group: arm,
       fixed_joint_origins: [
         { joint: "pan", origin_meters: toVector([0, y, 0]) },
       ],
     });
   const pair = chooseArms([at("b", -0.2), at("a", 0.2)], {});
-  expect([pair.left?.arm, pair.right?.arm]).toEqual(["a", "b"]);
-  expect(chooseArms([at("only", -0.2)], {}).left?.arm).toBe("only");
+  expect([pair.left?.control_group, pair.right?.control_group]).toEqual([
+    "a",
+    "b",
+  ]);
+  expect(chooseArms([at("only", -0.2)], {}).left?.control_group).toBe("only");
 });
 
 test("the default step sits between finer and coarser ones", () => {

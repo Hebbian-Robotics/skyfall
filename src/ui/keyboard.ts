@@ -1,4 +1,4 @@
-import type { ArmState } from "hebbian-rua";
+import type { ControlGroupState } from "hebbian-rua";
 import type { Action, Mode } from "../motion/actions.js";
 import { directionKeys, gripKeys, keycap, type Side } from "../motion/keys.js";
 
@@ -10,7 +10,7 @@ export type KeyRequest =
   | { kind: "step size"; change: -1 | 1 };
 
 export interface KeyTargets {
-  arms: readonly { side: Side; arm: ArmState; mode: Mode }[];
+  arms: readonly { side: Side; arm: ControlGroupState; mode: Mode }[];
 }
 
 /** Whether a key belongs to a form or dialog and not to the arms. */
@@ -57,7 +57,8 @@ export function readKey(
       ...directionKeys(side, event.shiftKey ? "turn" : mode, arm),
       ...gripKeys(side),
     ].find((candidate) => candidate?.key === key);
-    if (binding) return { kind: "press", arm: arm.arm, action: binding.action };
+    if (binding)
+      return { kind: "press", arm: arm.control_group, action: binding.action };
   }
   return null;
 }

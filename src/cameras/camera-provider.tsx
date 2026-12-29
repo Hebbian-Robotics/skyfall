@@ -16,7 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ruaHttp, SERVER_URL } from "../robot/server.js";
+import { cameraClient, endpoint, robotHeaders } from "../robot/server.js";
 import { addPlaces, arrangeFeeds, type Feed, fillPlaces } from "./feed.js";
 
 const RETRY_MILLISECONDS = 2_000;
@@ -42,10 +42,14 @@ export function useCameras(): Cameras {
   return cameras;
 }
 
+const viewerId = crypto.randomUUID();
 async function robotRooms() {
   try {
     return roomAccessSchema.parse(
-      await ruaRequest(`${SERVER_URL}/media/access-token`),
+      await ruaRequest(
+        `${endpoint.serverUrl}/media/access-token?viewer_id=${viewerId}`,
+        { headers: await robotHeaders(), redirect: "error" },
+      ),
     );
   } catch (error: unknown) {
     // The server answers 409 when it runs without LiveKit.
@@ -70,7 +74,7 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   });
   const listing = useQuery({
     queryKey: ["cameras"],
-    queryFn: () => ruaHttp.cameraNames(),
+    queryFn: async () => (await cameraClient()).cameraNames(),
     refetchInterval: LIST_MILLISECONDS,
     refetchIntervalInBackground: true,
   });

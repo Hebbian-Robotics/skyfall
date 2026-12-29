@@ -12,7 +12,7 @@ import { armState } from "./arm.js";
 
 const arms = [
   { side: "left", arm: armState(), mode: "move" },
-  { side: "right", arm: armState({ arm: "right" }), mode: "turn" },
+  { side: "right", arm: armState({ control_group: "right" }), mode: "turn" },
 ] as const;
 
 /** Presses a key with the focus in `html`, as the page would see it. */

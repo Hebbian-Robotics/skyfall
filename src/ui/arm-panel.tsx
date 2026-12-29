@@ -1,11 +1,11 @@
 import { cn } from "cn";
-import type { ArmState } from "hebbian-rua";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import type { ControlGroupState } from "hebbian-rua";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@/components/ui/native-select";
+} from "../components/ui/native-select";
 import type { Action, Mode } from "../motion/actions.js";
 import { toVector } from "../motion/geometry.js";
 import {
@@ -29,7 +29,7 @@ const MODES = [
 type ArmPanelProps = {
   gripPercent: number;
   side: Side;
-  arm: ArmState;
+  arm: ControlGroupState;
   floor: number;
   /** Other arms that could take this side, when there are more than two. */
   choices: readonly string[];
@@ -65,7 +65,7 @@ export function ArmPanel({
   onClearFault,
   onLetGo,
 }: ArmPanelProps) {
-  const title = armTitle(arm.arm);
+  const title = armTitle(arm.control_group);
   const busy = activity?.busy ?? null;
   const problem = armProblem(arm);
   const off = !hasTorque(arm);
@@ -135,7 +135,7 @@ export function ArmPanel({
           <NativeSelect
             size="sm"
             aria-label={`Arm on the ${side} keys`}
-            value={arm.arm}
+            value={arm.control_group}
             disabled={moving}
             onChange={(event) => {
               onChoose(event.currentTarget.value);

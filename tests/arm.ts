@@ -1,9 +1,11 @@
-import type { ArmState, JobRun } from "hebbian-rua";
+import type { ControlGroupState, JobRun } from "hebbian-rua";
 
 /** A still five-joint arm at the origin, its gripper 0.2 m ahead, pointing down. */
-export function armState(changes: Partial<ArmState> = {}): ArmState {
+export function armState(
+  changes: Partial<ControlGroupState> = {},
+): ControlGroupState {
   return {
-    arm: "left",
+    control_group: "left",
     mode: "holding",
     controller: "ik",
     revision: 7,
@@ -25,7 +27,7 @@ export function armState(changes: Partial<ArmState> = {}): ArmState {
       model_points: [],
     },
     ...changes,
-  } as unknown as ArmState;
+  } as unknown as ControlGroupState;
 }
 
 /** A job of one command, ended at `position`. `stopped` ends the whole job early. */
@@ -55,7 +57,7 @@ export function finishedRun({
     steps: [
       [
         {
-          arm: "left",
+          control_group: "left",
           record: {
             command,
             phase: {

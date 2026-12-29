@@ -25,7 +25,10 @@ test.each([
   [{ mode: "faulted", fault: "Overheated." }, /may have dropped. Overheated/],
   [{ active_trip: "Too much force." }, /Protective stop. Too much force/],
   [{ interlocks: [{ kind: "control_ledger_unavailable" }] }, /cannot record/],
-  [{ interlocks: [{ kind: "arm_disconnected" }] }, /until it reconnects/],
+  [
+    { interlocks: [{ kind: "control_group_disconnected" }] },
+    /until it reconnects/,
+  ],
   [
     { interlocks: [{ kind: "recovery_approval_required", motors: [] }] },
     /person must check/,
@@ -38,7 +41,7 @@ test("an arm whose last reading is only repeated is no longer current", () => {
   let now = 0;
   const feedback = createFeedback(() => now);
   const observe = (time: string) =>
-    feedback.observe([{ arm: "left", sampled_unix_nano: time }]);
+    feedback.observe([{ control_group: "left", sampled_unix_nano: time }]);
   expect(feedback.isCurrent("left")).toBe(false);
   observe("1");
   now = 900;

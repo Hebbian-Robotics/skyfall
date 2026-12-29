@@ -3,12 +3,11 @@ import {
   disposeRobotMaterials,
   SceneErrorBoundary,
   setRobotJoints,
-  useRobotModel,
 } from "@hebbian/so101-model/robot-model";
 import { Line } from "@react-three/drei/core/Line.js";
 import { OrbitControls } from "@react-three/drei/core/OrbitControls.js";
 import { Canvas, useThree } from "@react-three/fiber";
-import type { ArmState } from "hebbian-rua";
+import type { ControlGroupState } from "hebbian-rua";
 import { useEffect, useMemo, useState } from "react";
 import { CanvasTexture, SRGBColorSpace } from "three";
 import { MOVES, type Mode } from "../motion/actions.js";
@@ -16,7 +15,8 @@ import { along, radians, toVector, type Vector } from "../motion/geometry.js";
 import { moveKey, type Side } from "../motion/keys.js";
 import { DIRECTIONS, swingCenter } from "../motion/targets.js";
 import { armTitle } from "../robot/arms.js";
-import { SERVER_URL } from "../robot/server.js";
+import { useArmModel } from "../robot/model.js";
+import { modelAsset } from "../robot/server.js";
 
 const ACCENTS: Record<Side, string> = { left: "#2f55e0", right: "#b9540b" };
 const BODIES: Record<Side, number> = { left: 0x9fb0f2, right: 0xe9b48a };
@@ -33,7 +33,7 @@ const LETTER_TEXTURE_PIXELS = 96;
 
 export interface ShownArm {
   side: Side;
-  arm: ArmState;
+  arm: ControlGroupState;
   mode: Mode;
 }
 
@@ -45,12 +45,10 @@ export interface ShownArm {
  */
 export function RobotView({
   arms,
-  jointNames,
   floor,
   stepMillimeters,
 }: {
   arms: readonly ShownArm[];
-  jointNames: string[];
   floor: number;
   stepMillimeters: number;
 }) {
@@ -64,7 +62,7 @@ export function RobotView({
       aria-label={arms
         .map(({ arm }) => {
           const tool = toVector(arm.tool?.position ?? [0, 0, 0]);
-          return `${armTitle(arm.arm)} gripper ${describePosition(tool, floor)}`;
+          return `${armTitle(arm.control_group)} gripper ${describePosition(tool, floor)}`;
         })
         .join(". ")}
     >
@@ -92,8 +90,8 @@ export function RobotView({
             rotation={[Math.PI / 2, 0, 0]}
           />
           {arms.map((shown) => (
-            <group key={shown.arm.arm}>
-              <ArmModel {...shown} jointNames={jointNames} />
+            <group key={shown.arm.control_group}>
+              <ArmModel {...shown} />
               <MoveKeys
                 {...shown}
                 floor={floor}
@@ -147,15 +145,11 @@ function CameraControls({
   );
 }
 
-function ArmModel({
-  arm,
-  side,
-  jointNames,
-}: ShownArm & { jointNames: string[] }) {
+function ArmModel({ arm, side }: ShownArm) {
+  const jointNames = arm.joint_names;
   const invalidate = useThree((state) => state.invalidate);
-  const robot = useRobotModel(
-    `${SERVER_URL}/model/${encodeURIComponent(arm.arm)}/robot.urdf`,
-  )?.robot;
+  const model = useArmModel(modelAsset, arm.control_group);
+  const robot = model === "failed" ? null : model;
   useEffect(() => {
     if (!robot) return;
     colorRobot(robot, BODIES[side], 1);

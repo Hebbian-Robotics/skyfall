@@ -1,4 +1,4 @@
-import type { ArmState, RobotState } from "hebbian-rua";
+import type { ControlGroupState, RobotState } from "hebbian-rua";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Action } from "../src/motion/actions.js";
 import { Pilot, type PilotClient } from "../src/motion/pilot.js";
@@ -12,7 +12,7 @@ type Started = { job: unknown; options: unknown };
 type Submission = { onSubmission: (cancel: () => Promise<void>) => void };
 
 /** A server that finishes each job only when the test says so. */
-function fakeRobot(changes: Partial<ArmState> = {}) {
+function fakeRobot(changes: Partial<ControlGroupState> = {}) {
   const arm = armState(changes);
   const started: Started[] = [];
   let refusal: { reason: string; detail: string } | null = null;
@@ -46,9 +46,9 @@ function fakeRobot(changes: Partial<ArmState> = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    getState: () => ({ arms: [arm] }) as unknown as RobotState,
+    getState: () => ({ control_groups: [arm] }) as unknown as RobotState,
     waitForState,
-    arm: () => ({ stop, disable, enable }),
+    controlGroup: () => ({ stop, disable, enable }),
     startJobExecution: async (
       job: unknown,
       _purpose: string,
@@ -328,7 +328,7 @@ test("rehome returns to rest and leaves the motors on", async () => {
   const home = robot.pilot.rehome(["left"]);
   await running();
   expect(robot.started[0]?.job).toMatchObject({
-    steps: [{ arms: { left: { kind: "rehome" } } }],
+    steps: [{ control_groups: { left: { kind: "rehome" } } }],
   });
   robot.finish();
   await home;
@@ -364,7 +364,7 @@ test("turning off rehomes once before disabling in place", async () => {
   const turningOff = robot.pilot.turnOff(["left"]);
   await running();
   expect(robot.started[0]?.job).toMatchObject({
-    steps: [{ arms: { left: { kind: "rehome" } } }],
+    steps: [{ control_groups: { left: { kind: "rehome" } } }],
   });
   expect(robot.disable).not.toHaveBeenCalled();
   robot.waitForState.mockImplementationOnce(async () => {

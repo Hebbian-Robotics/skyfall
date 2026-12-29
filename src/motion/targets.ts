@@ -1,4 +1,4 @@
-import type { ArmState } from "hebbian-rua";
+import type { ControlGroupState } from "hebbian-rua";
 import type { Action, Grip, Move, StepSize, Turn } from "./actions.js";
 
 import {
@@ -31,13 +31,15 @@ export const DIRECTIONS: Record<Move, Vector> = {
 /** An arm needs six joints to hold any heading at any position. */
 const FULL_POSE_JOINTS = 6;
 
-export function canYaw(arm: Pick<ArmState, "measured_joints">): boolean {
+export function canYaw(
+  arm: Pick<ControlGroupState, "measured_joints">,
+): boolean {
   return arm.measured_joints.length >= FULL_POSE_JOINTS;
 }
 
 /** The vertical axis the arm swings around, or its base when unreported. */
 export function swingCenter(
-  arm: Pick<ArmState, "fixed_joint_origins" | "base_pose">,
+  arm: Pick<ControlGroupState, "fixed_joint_origins" | "base_pose">,
 ): Vector {
   return toVector(
     arm.fixed_joint_origins[0]?.origin_meters ??
@@ -57,7 +59,10 @@ function bearing(from: Vector, to: Vector): number {
  * Turning the heading by the same swing keeps the tilt and roll instead.
  */
 export function moveTarget(
-  arm: Pick<ArmState, "fixed_joint_origins" | "base_pose" | "measured_joints">,
+  arm: Pick<
+    ControlGroupState,
+    "fixed_joint_origins" | "base_pose" | "measured_joints"
+  >,
   from: Pose,
   direction: Move | Vector,
   step: StepSize,
@@ -76,7 +81,7 @@ export function moveTarget(
 }
 
 export function turnTarget(
-  arm: Pick<ArmState, "fixed_joint_origins" | "base_pose">,
+  arm: Pick<ControlGroupState, "fixed_joint_origins" | "base_pose">,
   from: Pose,
   approach: Vector,
   direction: Turn,
@@ -117,7 +122,7 @@ export function gripTarget(
 }
 
 export function heldTarget(
-  arm: ArmState,
+  arm: ControlGroupState,
   from: Pose,
   actions: readonly Exclude<Action, { kind: "grip" }>[],
   step: StepSize,

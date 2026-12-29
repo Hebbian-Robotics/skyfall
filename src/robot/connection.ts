@@ -2,9 +2,14 @@ import { createRuaClient, type RobotState } from "hebbian-rua";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Pilot } from "../motion/pilot.js";
 import { createFeedback } from "./feedback.js";
-import { SERVER_URL } from "./server.js";
+import { endpoint } from "./server.js";
 
-const client = createRuaClient(SERVER_URL);
+const client = createRuaClient(endpoint.serverUrl, {
+  ...(endpoint.bearerToken && {
+    bearerToken: endpoint.bearerToken,
+    telemetry: false,
+  }),
+});
 const feedback = createFeedback();
 export const pilot = new Pilot(client, feedback.isCurrent);
 
@@ -42,8 +47,8 @@ export function useRobot(): Robot {
       const connected =
         linked && performance.now() - receivedAt < STALE_MILLISECONDS;
       const joined = client.isConnectedToRobot();
-      const quiet = (state?.arms ?? [])
-        .map(({ arm }) => arm)
+      const quiet = (state?.control_groups ?? [])
+        .map(({ control_group }) => control_group)
         .filter((arm) => !connected || !feedback.isCurrent(arm));
       setRobot((previous) =>
         previous.state === state &&
@@ -58,7 +63,7 @@ export function useRobot(): Robot {
       state = next;
       linked = true;
       receivedAt = performance.now();
-      feedback.observe(next.arms);
+      feedback.observe(next.control_groups);
     });
     const stopConnection = client.onConnectionChange((connected) => {
       linked = connected;

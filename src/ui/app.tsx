@@ -1,12 +1,12 @@
 import { cn } from "cn";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { AddCamera } from "../cameras/add-camera.js";
 import { useCameras } from "../cameras/camera-provider.js";
 import { CameraView } from "../cameras/camera-view.js";
 import { cameraTitle, type Feed, firstChoice } from "../cameras/feed.js";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Kbd } from "../components/ui/kbd";
 import { DEFAULT_STEP, type Mode, STEP_SIZES } from "../motion/actions.js";
 import type { Side } from "../motion/keys.js";
 import { chooseArms, hasTorque } from "../robot/arms.js";
@@ -18,7 +18,13 @@ import { Segments } from "./segments.js";
 
 const SIDES: readonly Side[] = ["left", "right"];
 
-export function App() {
+export function App({
+  label,
+  backHref,
+}: {
+  label: string | undefined;
+  backHref: string | undefined;
+}) {
   const { state: robot, connected, quiet, joined } = useRobot();
   const { feeds } = useCameras();
   const { arms: activity, power } = usePilot();
@@ -31,19 +37,19 @@ export function App() {
   const [stepIndex, setStepIndex] = useState<number>(DEFAULT_STEP);
   const [camera, setCamera] = useState<string | null>(null);
 
-  const allArms = robot?.arms ?? [];
+  const allArms = robot?.control_groups ?? [];
   const arms = chooseArms(allArms, chosen);
   const shown = SIDES.flatMap((side) => {
     const arm = arms[side];
     return arm ? [{ side, arm, mode: modes[side] }] : [];
   });
   const step = STEP_SIZES[stepIndex] ?? STEP_SIZES[DEFAULT_STEP];
-  const floor = robot?.surface_guard?.surface_height_meters ?? 0;
-  const names = shown.map(({ arm }) => arm.arm);
+  const floor = shown[0]?.arm.surface_guard?.surface_height_meters ?? 0;
+  const names = shown.map(({ arm }) => arm.control_group);
   const [held] = useState(() => new HeldMovement());
   const stop = () => {
     held.clear();
-    void pilot.stop(allArms.map(({ arm }) => arm));
+    void pilot.stop(allArms.map(({ control_group }) => control_group));
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -129,20 +135,30 @@ export function App() {
 
   const twoArms = shown.length > 1;
   const robotView = robot && shown.length > 0 && (
-    <RobotView
-      arms={shown}
-      jointNames={robot.joint_names}
-      floor={floor}
-      stepMillimeters={step.millimeters}
-    />
+    <RobotView arms={shown} floor={floor} stepMillimeters={step.millimeters} />
   );
 
   return (
     <main className="grid h-dvh min-h-160 grid-rows-[auto_minmax(0,1fr)] gap-3 p-3 max-lg:h-auto max-lg:grid-rows-none max-lg:pb-18">
       <header className="flex items-center gap-2">
         <h1 className="mr-auto pl-1 text-lg font-semibold tracking-tight">
-          Skyfall
+          Skyfall{" "}
+          {label && (
+            <span className="ml-2 text-sm font-medium text-muted-foreground">
+              {label}
+            </span>
+          )}
         </h1>
+        {backHref &&
+          (!joined && !power ? (
+            <a className="text-sm underline underline-offset-4" href={backHref}>
+              Switch robot
+            </a>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              Disconnect to switch robots
+            </span>
+          ))}
         <AddCamera />
         {names.some((name) => activity[name]?.interactive) && (
           <Button
@@ -163,7 +179,8 @@ export function App() {
               power !== null ||
               moving ||
               shown.some(
-                ({ arm }) => arm.mode !== "holding" || quiet.includes(arm.arm),
+                ({ arm }) =>
+                  arm.mode !== "holding" || quiet.includes(arm.control_group),
               )
             }
             onClick={() => void pilot.rehome(names)}
@@ -222,10 +239,11 @@ export function App() {
                     choices={
                       allArms.length > 2
                         ? allArms
-                            .map(({ arm: name }) => name)
+                            .map(({ control_group: name }) => name)
                             .filter(
                               (name) =>
-                                name === arm.arm || !names.includes(name),
+                                name === arm.control_group ||
+                                !names.includes(name),
                             )
                         : []
                     }
@@ -236,17 +254,20 @@ export function App() {
                     onMode={(next) =>
                       setModes((previous) => ({ ...previous, [side]: next }))
                     }
-                    activity={activity[arm.arm]}
+                    activity={activity[arm.control_group]}
                     joined={joined}
                     quiet={
-                      !connected || (hasTorque(arm) && quiet.includes(arm.arm))
+                      !connected ||
+                      (hasTorque(arm) && quiet.includes(arm.control_group))
                     }
                     onPress={(action) =>
-                      void pilot.press(arm.arm, action, step)
+                      void pilot.press(arm.control_group, action, step)
                     }
-                    onClearFault={() => void pilot.clearFault(arm.arm)}
+                    onClearFault={() =>
+                      void pilot.clearFault(arm.control_group)
+                    }
                     onLetGo={() =>
-                      void pilot.turnOff([arm.arm], { inPlace: true })
+                      void pilot.turnOff([arm.control_group], { inPlace: true })
                     }
                   />
                 ))}

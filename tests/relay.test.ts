@@ -1,11 +1,15 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
+import { clientVersion } from "hebbian-rua";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createRelay } from "../server/relay.js";
 
 const HOST = "127.0.0.1:8795";
-const STOP = JSON.stringify({ arm: "left", command: { kind: "stop" } });
+const STOP = JSON.stringify({
+  control_group: "left",
+  command: { kind: "stop" },
+});
 let robot: Server;
 let received: Pick<IncomingMessage, "method" | "url" | "headers">[] = [];
 let bodies: string[] = [];
@@ -60,6 +64,7 @@ test("passes the page's own command on, with the token added", async () => {
   expect(received).toHaveLength(1);
   expect(received[0]?.url).toBe("/v1/robots/one/commands");
   expect(received[0]?.headers.authorization).toBe("Bearer secret");
+  expect(received[0]?.headers["x-rua-client-version"]).toBe(clientVersion);
 });
 
 test.each([

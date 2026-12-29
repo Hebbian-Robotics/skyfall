@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { clientVersion } from "hebbian-rua";
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { proxy } from "hono/proxy";
@@ -19,6 +20,7 @@ const FORWARDED_HEADERS = [
   "content-type",
   "last-event-id",
   "x-rua-connection",
+  "x-rua-client-version",
   "traceparent",
   "tracestate",
   "x-rua-run-cursor",
@@ -96,6 +98,7 @@ export function createRelay({
     inFlightTimings++;
     try {
       const headers = new Headers({
+        "x-rua-client-version": clientVersion,
         traceparent: parent,
         "content-type": "application/json",
       });
@@ -123,7 +126,7 @@ export function createRelay({
     const path = incoming.pathname.slice("/rua".length);
     target.pathname = `${target.pathname.replace(/\/+$/, "")}${path}`;
     target.search = incoming.search;
-    const headers = new Headers();
+    const headers = new Headers({ "x-rua-client-version": clientVersion });
     for (const name of FORWARDED_HEADERS) {
       const value = context.req.header(name);
       if (value !== undefined) headers.set(name, value);

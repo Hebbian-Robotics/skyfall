@@ -1,4 +1,4 @@
-import type { ArmState } from "hebbian-rua";
+import type { ControlGroupState } from "hebbian-rua";
 import type { Action, Grip, Mode, Move, Turn } from "./actions.js";
 import { canYaw } from "./targets.js";
 
@@ -46,7 +46,7 @@ export interface KeyBinding {
 export function directionKeys(
   side: Side,
   mode: Mode,
-  arm: Pick<ArmState, "measured_joints">,
+  arm: Pick<ControlGroupState, "measured_joints">,
 ): (KeyBinding | null)[] {
   return DIRECTION_KEYS[side].map((key, index) => {
     if (mode === "move") {

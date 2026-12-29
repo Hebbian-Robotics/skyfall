@@ -1,6 +1,6 @@
-import type { ArmState } from "hebbian-rua";
+import type { ControlGroupState } from "hebbian-rua";
 
-type Sampled = Pick<ArmState, "arm" | "sampled_unix_nano">;
+type Sampled = Pick<ControlGroupState, "control_group" | "sampled_unix_nano">;
 
 /** The server sends state ten times a second, so this is a long silence. */
 const STALE_MILLISECONDS = 1_000;
@@ -17,7 +17,7 @@ export function createFeedback(now: () => number = () => performance.now()) {
   const samples = new Map<string, { time: string; receivedAt: number }>();
   return {
     observe(arms: readonly Sampled[]): void {
-      for (const { arm, sampled_unix_nano: time } of arms)
+      for (const { control_group: arm, sampled_unix_nano: time } of arms)
         if (time !== null && samples.get(arm)?.time !== time)
           samples.set(arm, { time, receivedAt: now() });
     },

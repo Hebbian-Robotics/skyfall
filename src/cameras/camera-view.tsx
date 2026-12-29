@@ -1,7 +1,7 @@
 import { type TrackReference, VideoTrack } from "@livekit/components-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ruaHttp } from "../robot/server.js";
+import { cameraClient } from "../robot/server.js";
 import { cameraTitle, type Feed } from "./feed.js";
 
 /** RUA answers four camera requests at a time, shared by every camera. */
@@ -80,7 +80,7 @@ function Snapshots({ name, onFrame }: { name: string; onFrame: () => void }) {
   const lastCapture = useRef<bigint | null>(null);
   const { data: picture } = useQuery({
     queryKey: ["snapshot", name],
-    queryFn: () => ruaHttp.cameraJpeg(name),
+    queryFn: async () => (await cameraClient()).cameraJpeg(name),
     retry: false,
     structuralSharing: false,
     refetchInterval: SNAPSHOT_MILLISECONDS,

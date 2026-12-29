@@ -1,5 +1,5 @@
 import type {
-  ArmState,
+  ControlGroupState,
   InteractiveJob,
   Job,
   JobRun,
@@ -19,7 +19,7 @@ export type PilotClient = Pick<
   | "connectToRobot"
   | "disconnectFromRobot"
   | "startInteractiveJob"
-  | "arm"
+  | "controlGroup"
   | "onJobRun"
   | "getState"
   | "startJobExecution"
@@ -54,7 +54,7 @@ export interface PilotSnapshot {
   power: "turning on" | "turning off" | "rehoming" | null;
 }
 
-type ArmAction = Job["steps"][number]["arms"][string];
+type ArmAction = Job["steps"][number]["control_groups"][string];
 
 const IDLE: ArmActivity = { busy: null, reports: [], restFailed: false };
 const REPORTS_KEPT = 4;
@@ -156,8 +156,10 @@ export class Pilot {
     });
   }
 
-  #arm(name: string): ArmState | undefined {
-    return this.#client.getState()?.arms.find(({ arm }) => arm === name);
+  #arm(name: string): ControlGroupState | undefined {
+    return this.#client
+      .getState()
+      ?.control_groups.find(({ control_group }) => control_group === name);
   }
 
   async press(name: string, action: Action, step: StepSize): Promise<boolean> {
@@ -265,7 +267,7 @@ export class Pilot {
         tone: "problem",
         text: readableDetail(message(error)),
       });
-    let arm: ArmState;
+    let arm: ControlGroupState;
     try {
       arm = this.#readyArm(name, !!active);
       if (active && active.revision !== arm.revision)
@@ -317,7 +319,7 @@ export class Pilot {
           });
       };
       const job = this.#client.startInteractiveJob({
-        arm: name,
+        controlGroup: name,
         expectedRevision: arm.revision,
         onError(error) {
           forget();
@@ -564,7 +566,7 @@ export class Pilot {
     let submitted: { arm: string; cancel: () => Promise<void> } | null = null;
     try {
       const job = await this.#client.startJobExecution(
-        { steps: [{ arms: { [name]: command } }] },
+        { steps: [{ control_groups: { [name]: command } }] },
         purpose,
         undefined,
         {
@@ -620,7 +622,9 @@ export class Pilot {
   #settled(name: string): Promise<boolean> {
     return this.#client
       .waitForState(
-        ({ arms }) => arms.find(({ arm }) => arm === name)?.mode !== "moving",
+        ({ control_groups }) =>
+          control_groups.find(({ control_group }) => control_group === name)
+            ?.mode !== "moving",
         { fresh: true, timeoutMilliseconds: SETTLE_TIMEOUT_MILLISECONDS },
       )
       .then(
@@ -629,7 +633,7 @@ export class Pilot {
       );
   }
 
-  #start(arm: ArmState): Pose {
+  #start(arm: ControlGroupState): Pose {
     if (!arm.tool) throw new Blocked("This arm does not report its position.");
     return {
       position: toVector(arm.tool.position),
@@ -663,7 +667,7 @@ export class Pilot {
     try {
       const [answer] = await orAborted(
         Promise.all([
-          this.#client.arm(arm, { waitForOutcome: false }).stop(),
+          this.#client.controlGroup(arm, { waitForOutcome: false }).stop(),
           ...cancels,
         ]),
         AbortSignal.timeout(STOP_TIMEOUT_MILLISECONDS),
@@ -749,13 +753,13 @@ export class Pilot {
         await this.#client.waitForState(
           (state) =>
             arms.every((name) =>
-              state.arms.some(
-                (arm) => arm.arm === name && arm.mode === "disabled",
+              state.control_groups.some(
+                (arm) => arm.control_group === name && arm.mode === "disabled",
               ),
             ),
           { fresh: true, timeoutMilliseconds: 5000 },
         );
-        if (!this.#client.getState()?.arms.some(hasTorque))
+        if (!this.#client.getState()?.control_groups.some(hasTorque))
           await this.#client.disconnectFromRobot();
       }
     } catch (error) {
@@ -798,12 +802,12 @@ export class Pilot {
     }
   }
 
-  async #rest(arm: ArmState, interrupt: AbortSignal): Promise<void> {
-    this.#setArm(arm.arm, {
+  async #rest(arm: ControlGroupState, interrupt: AbortSignal): Promise<void> {
+    this.#setArm(arm.control_group, {
       busy: { action: null, text: "Returning to rest" },
     });
     const { phase } = await this.#run(
-      arm.arm,
+      arm.control_group,
       { kind: "rehome" },
       {
         purpose: "Return to the home position.",
@@ -830,7 +834,7 @@ export class Pilot {
     arm: string,
     command: "enable" | "disable" | "clear_fault",
   ): Promise<void> {
-    const control = this.#client.arm(arm);
+    const control = this.#client.controlGroup(arm);
     const answer = await {
       enable: () => control.enable(),
       // ROBOT-SAFETY: turnOff has already returned the arm to rest, unless

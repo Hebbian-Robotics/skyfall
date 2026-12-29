@@ -17,7 +17,7 @@ plans and checks every movement.
 ## Start
 
 You need Node 22.22 or newer, [pnpm](https://pnpm.io) and a running RUA server,
-version 0.3.0.
+version 0.3.1.
 
 ```sh
 pnpm install
@@ -36,7 +36,7 @@ sign in once and look up the robots you can use:
 
 ```sh
 rua auth login
-rua arms robots
+rua control-groups robots
 ```
 
 Then start Skyfall with one of them, by ID, alias or location:

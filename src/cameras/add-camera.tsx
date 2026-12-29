@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -9,10 +9,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Field, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { ruaHttp } from "../robot/server.js";
+} from "../components/ui/dialog";
+import { Field, FieldLabel } from "../components/ui/field";
+import { Input } from "../components/ui/input";
+import { cameraClient } from "../robot/server.js";
 import { CopyButton } from "../ui/copy-button.js";
 import { useCameras } from "./camera-provider.js";
 
@@ -50,12 +50,12 @@ function InviteForm() {
   const { feeds } = useCameras();
   const [place, setPlace] = useState("");
   const invite = useMutation({
-    mutationFn: (name: string) => {
+    mutationFn: async (name: string) => {
       const label = name
         .trim()
         .toLowerCase()
         .replaceAll(/[\s-]+/g, "_");
-      return ruaHttp.cameraInvite(label);
+      return (await cameraClient()).cameraInvite(label);
     },
   });
   if (invite.data) {

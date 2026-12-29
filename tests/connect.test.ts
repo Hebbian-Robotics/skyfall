@@ -12,7 +12,7 @@ const SECOND = "22222222-2222-4222-8222-222222222222";
 const robot = (id: string, alias: string) => ({
   id,
   alias,
-  arms: [],
+  control_groups: [],
   can_control: true,
   readiness: "ready",
   reservation: "available",
