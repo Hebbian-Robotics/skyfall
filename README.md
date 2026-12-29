@@ -87,7 +87,9 @@ taps adjust the same target. Hold a key to steer continuously. W + D moves
 forward and right. Opposite directions cancel. Release one key to keep moving
 along the remaining axes. Release the last held key to brake and hold.
 
-Each arm shares one interactive job across taps and holds. After five seconds
+Each arm shares one interactive job across taps and holds. Horizontal moves
+keep the target height even when the arm sags. A new job starts from the
+measured pose. After five seconds
 without input, Skyfall releases control and leaves the motors on. Choose
 **Release control** to finish sooner. Rehome and gripper commands finish the
 interactive job first. Press Space to stop. Gripper keys

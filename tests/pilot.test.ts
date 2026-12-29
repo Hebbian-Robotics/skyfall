@@ -452,3 +452,35 @@ test("repeated taps cannot build up motion behind stalled feedback", async () =>
   expect(height()).toBeCloseTo(0.1);
   await robot.pilot.release(["left"]);
 });
+
+test("forward holds and separated taps preserve height through sag until release", async () => {
+  vi.useFakeTimers();
+  try {
+    const forward: Action = { kind: "move", direction: "forward" };
+    const step = { ...STEP, millimeters: 10 };
+    const position = () =>
+      robot.interactiveJob.update.mock.calls.at(-1)?.[0].position;
+    if (!robot.arm.tool) throw new Error("missing tool");
+    await robot.pilot.press("left", forward, step);
+    await vi.advanceTimersByTimeAsync(400);
+    robot.arm.tool.position = [0.21, 0, 0.094];
+    const release = robot.pilot.hold("left", () => [forward], step);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(position()?.[2]).toBeCloseTo(0.1, 6);
+    expect(position()?.[0]).toBeGreaterThan(0.22);
+    robot.arm.tool.position = [0.21, 0, 0.093];
+    await vi.advanceTimersByTimeAsync(100);
+    expect(position()?.[2]).toBeCloseTo(0.1, 6);
+    expect(position()?.[0]).toBeCloseTo(
+      0.21 + Math.sqrt(0.02 ** 2 - 0.007 ** 2),
+      6,
+    );
+    release();
+    await robot.pilot.release(["left"]);
+    await robot.pilot.press("left", forward, step);
+    expect(position()?.[2]).toBeCloseTo(0.093, 6);
+    await robot.pilot.release(["left"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

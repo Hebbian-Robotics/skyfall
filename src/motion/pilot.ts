@@ -12,7 +12,7 @@ import { type Action, actionName, type StepSize } from "./actions.js";
 import { toQuaternion, toVector } from "./geometry.js";
 import { readableDetail } from "./readable-detail.js";
 import { describeAction, type Report, reportFinished } from "./report.js";
-import { gripTarget, heldTarget, holdHeight, type Pose } from "./targets.js";
+import { gripTarget, heldTarget, type Pose } from "./targets.js";
 
 export type PilotClient = Pick<
   RuaClient,
@@ -109,7 +109,8 @@ export class Pilot {
     {
       job: InteractiveJob;
       revision: number;
-      tapTarget?: Pose | undefined;
+      target: Pose;
+      settlingTap: boolean;
       idleTimer?: ReturnType<typeof setTimeout> | undefined;
       pause?: () => void;
       releasing?: boolean;
@@ -166,7 +167,7 @@ export class Pilot {
     if (action.kind !== "grip") {
       const release = this.hold(name, () => [action], step);
       release();
-      return this.#interactive.get(name)?.tapTarget !== undefined;
+      return this.#interactive.get(name)?.settlingTap === true;
     }
     // ROBOT-SAFETY: Presses are never queued. A queued step would run on a
     // picture the agent has not seen yet.
@@ -228,7 +229,7 @@ export class Pilot {
     if (!entry) return;
     clearTimeout(entry.idleTimer);
     entry.stopGesture();
-    entry.tapTarget = undefined;
+    entry.settlingTap = false;
     entry.releasing = true;
     await entry.job.finish();
     if (this.#interactive.get(name) !== entry) return;
@@ -258,7 +259,7 @@ export class Pilot {
     if (
       !action ||
       this.#snapshot.power ||
-      (this.#snapshot.arms[name]?.busy && !active?.tapTarget)
+      (this.#snapshot.arms[name]?.busy && !active?.settlingTap)
     )
       return () => {};
     const interrupt = this.#interrupt.signal;
@@ -297,13 +298,9 @@ export class Pilot {
     };
     let ended = false;
     let failed = false;
-    let desiredHeight = this.#start(arm).position[2];
-    // ROBOT-SAFETY: Accumulate from the last bounded target, so pressing
-    // against an obstruction cannot build up a backlog of unmade moves.
-    const priorTarget = active?.tapTarget;
     clearTimeout(active?.idleTimer);
     active?.stopGesture();
-    if (active) active.tapTarget = undefined;
+    if (active) active.settlingTap = false;
     if (!active) {
       const forget = () => {
         if (this.#interactive.get(name) !== active) return;
@@ -328,6 +325,8 @@ export class Pilot {
       });
       active = {
         job,
+        target: this.#start(arm),
+        settlingTap: false,
         revision: arm.revision,
         stopGesture: () => {},
         unsubscribe: () => {},
@@ -363,7 +362,7 @@ export class Pilot {
     }
     const motion = active.job;
     let repeated = false;
-    let lastTarget: Pose | undefined;
+    let sentTarget = false;
     let releasedAt: number | undefined;
     let pauseTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setInterval(() => {
@@ -381,7 +380,7 @@ export class Pilot {
     const finish = () => {
       if (ended) return;
       stopGesture();
-      entry.tapTarget = undefined;
+      entry.settlingTap = false;
       if (!interrupt.aborted && entry === this.#interactive.get(name)) {
         this.#setArm(name, { busy: null, steering: false });
         entry.idleTimer = setTimeout(
@@ -425,43 +424,17 @@ export class Pilot {
       )
         throw new Blocked("Live control lost fresh arm feedback.");
       const measured = this.#start(current);
-      if (entry.tapTarget) return;
+      if (entry.settlingTap) return;
       const currentActions = [...actions()];
       const busy = this.#snapshot.arms[name]?.busy;
       if (JSON.stringify(busy?.actions) !== JSON.stringify(currentActions))
         this.#setArm(name, {
           busy: { action: null, actions: currentActions, text: "Steering" },
         });
-      const vertical = currentActions.some(
-        (item) =>
-          item.kind === "move" &&
-          (item.direction === "up" || item.direction === "down"),
-      );
-      if (vertical) desiredHeight = measured.position[2];
-      const target = heldTarget(
-        current,
-        (!repeated && priorTarget) || measured,
-        currentActions,
-        lead,
-      );
-      const pose =
-        vertical || (!repeated && priorTarget)
-          ? target
-          : holdHeight(
-              target,
-              measured.position,
-              desiredHeight,
-              lead.millimeters / 1000,
-            );
-      lastTarget = sendTarget(pose, measured);
-    };
-    function sendTarget(target: Pose, measured: Pose) {
-      const limited = holdHeight(
-        target,
-        measured.position,
-        target.position[2],
-        MAX_LEAD_MM / 1000,
-      );
+      const target = heldTarget(current, entry.target, currentActions, lead, {
+        measured: measured.position,
+        meters: MAX_LEAD_MM / 1000,
+      });
       const quaternion = new Rotation(...measured.quaternion)
         .rotateTowards(
           new Rotation(...target.quaternion),
@@ -469,11 +442,12 @@ export class Pilot {
         )
         .toArray();
       motion.update({
-        position: limited.position,
+        position: target.position,
         orientation: { kind: "quaternion", quaternion },
       });
-      return { position: limited.position, quaternion };
-    }
+      entry.target = { position: target.position, quaternion };
+      sentTarget = true;
+    };
     function update() {
       if (ended) return;
       try {
@@ -487,10 +461,10 @@ export class Pilot {
     update();
     return (cancel = false) => {
       if (ended) return;
-      if (cancel || repeated || !lastTarget) return finish();
+      if (cancel || repeated || !sentTarget) return finish();
       // ROBOT-SAFETY: Follow only the fixed tap goal while it settles. Drop it
       // if admission stalls so it cannot start moving much later.
-      entry.tapTarget = lastTarget;
+      entry.settlingTap = true;
       releasedAt = performance.now();
       pauseTimer = setTimeout(finish, TAP_ADMISSION_MS);
       void motion.id.then(

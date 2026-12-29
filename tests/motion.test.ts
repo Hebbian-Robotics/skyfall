@@ -3,8 +3,8 @@ import { DEFAULT_STEP, STEP_SIZES } from "../src/motion/actions.js";
 import { aboutAxis, rotate, toVector, UP } from "../src/motion/geometry.js";
 import { directionKeys, gripKeys } from "../src/motion/keys.js";
 import {
+  boundedTravel,
   gripTarget,
-  holdHeight,
   moveTarget,
   type Pose,
   turnTarget,
@@ -45,22 +45,16 @@ describe("moving", () => {
   });
 });
 
-test("horizontal steering corrects height drift without exceeding the lead", () => {
-  const measured = [0.2, 0, 0.095] as const;
-  const target: Pose = {
-    position: [0.21, 0, 0.095],
-    quaternion: from.quaternion,
-  };
-  const corrected = holdHeight(target, [...measured], 0.1, 0.01);
-  expect(corrected.position[2]).toBeGreaterThan(measured[2]);
-  expect(corrected.position[0]).toBeGreaterThan(measured[0]);
-  expect(
-    Math.hypot(
-      ...corrected.position.map(
-        (value, index) => value - (measured[index] ?? 0),
-      ),
-    ),
-  ).toBeCloseTo(0.01);
+test("height correction reserves part of the lead for vertical error", () => {
+  const travel = boundedTravel(
+    [0.2, 0, 0.1],
+    [0.2, 0, 0.095],
+    [1, 0, 0],
+    0.01,
+    0.01,
+  );
+  expect(travel).toBeGreaterThan(0);
+  expect(Math.hypot(travel ?? 0, 0.005)).toBeCloseTo(0.01, 8);
 });
 
 test("tilting a gripper that points down up makes it point away", () => {

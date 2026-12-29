@@ -1,9 +1,11 @@
 import type { ControlGroupState } from "hebbian-rua";
+import { Vector3 } from "three";
 import type { Action, Grip, Move, StepSize, Turn } from "./actions.js";
 
 import {
   aboutAxis,
   along,
+  distance,
   type Quaternion,
   radians,
   rotate,
@@ -126,6 +128,7 @@ export function heldTarget(
   from: Pose,
   actions: readonly Exclude<Action, { kind: "grip" }>[],
   step: StepSize,
+  limit?: { measured: Vector; meters: number },
 ): Pose {
   let translation: Vector = [0, 0, 0];
   const turns = new Set<Turn>();
@@ -135,10 +138,31 @@ export function heldTarget(
     else turns.add(action.direction);
   }
   const magnitude = Math.hypot(...translation);
+  let travel = step.millimeters / 1000;
+  if (limit) {
+    const bounded = magnitude
+      ? boundedTravel(
+          from.position,
+          limit.measured,
+          translation,
+          travel,
+          limit.meters,
+        )
+      : 0;
+    // ROBOT-SAFETY: If the steering line is out of reach, restart from
+    // feedback instead of chasing the old target.
+    if (
+      bounded === null ||
+      (!magnitude && distance(from.position, limit.measured) > limit.meters)
+    ) {
+      from = { ...from, position: limit.measured };
+      travel = Math.min(travel, limit.meters);
+    } else travel = bounded;
+  }
   let pose = magnitude
     ? moveTarget(arm, from, translation, {
         ...step,
-        millimeters: step.millimeters / magnitude,
+        millimeters: (1000 * travel) / magnitude,
       })
     : from;
   for (const [positive, negative] of [
@@ -163,22 +187,26 @@ export function heldTarget(
   return pose;
 }
 
-/** Keep horizontal steering on its starting plane without exceeding the lead. */
-export function holdHeight(
-  target: Pose,
-  measuredPosition: Vector,
-  desiredHeight: number,
-  maximumLeadMeters: number,
-): Pose {
-  const offset: Vector = [
-    target.position[0] - measuredPosition[0],
-    target.position[1] - measuredPosition[1],
-    desiredHeight - measuredPosition[2],
-  ];
-  const length = Math.hypot(...offset);
-  const scale = length > maximumLeadMeters ? maximumLeadMeters / length : 1;
-  return {
-    ...target,
-    position: along(measuredPosition, offset, scale),
-  };
+// ROBOT-SAFETY: Spend the remaining lead along the requested direction.
+// Scaling the whole offset would lower a horizontal target whenever the
+// measured arm sags. Discard excess travel instead of queueing it.
+export function boundedTravel(
+  previous: Vector,
+  measured: Vector,
+  direction: Vector,
+  requestedMeters: number,
+  limitMeters: number,
+): number | null {
+  const offset = new Vector3(...previous).sub(new Vector3(...measured));
+  const unit = new Vector3(...direction).normalize();
+  const parallel = offset.dot(unit);
+  const perpendicularSquared = offset
+    .addScaledVector(unit, -parallel)
+    .lengthSq();
+  if (perpendicularSquared > limitMeters ** 2) return null;
+  const extent = Math.sqrt(limitMeters ** 2 - perpendicularSquared);
+  // Back off along the steering axis if new feedback puts the target just
+  // outside the sphere. Don't change the other axes to make it fit.
+  if (parallel < -extent - requestedMeters) return null;
+  return Math.min(requestedMeters, extent - parallel);
 }
